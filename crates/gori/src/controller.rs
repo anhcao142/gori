@@ -43,6 +43,7 @@ pub struct Ivars {
     was_openkey_running: Cell<bool>,
     was_secure_input_on: Cell<bool>,
     tap_state: Cell<&'static str>,
+    check_timer: RefCell<Option<Retained<NSTimer>>>,
     update_thread: RefCell<Option<JoinHandle<()>>>,
     switch_sound: Option<SwitchSound>,
     status_item: Retained<NSStatusItem>,
@@ -67,10 +68,8 @@ define_class!(
         fn application_did_finish_launching(&self, _notification: &NSNotification) {
             self.show_mode();
             request_permission();
-            self.follow_permission(is_permitted());
-            self.follow_openkey();
+            self.follow_system();
             self.observe_focus();
-            self.schedule_next_checks();
         }
     }
 
@@ -118,7 +117,6 @@ define_class!(
         #[unsafe(method(runChecks:))]
         fn run_checks(&self, _timer: &NSTimer) {
             self.follow_system();
-            self.schedule_next_checks();
         }
     }
 );
@@ -133,6 +131,7 @@ impl Controller {
             was_openkey_running: Cell::new(false),
             was_secure_input_on: Cell::new(false),
             tap_state: Cell::new(""),
+            check_timer: RefCell::new(None),
             update_thread: RefCell::new(None),
             switch_sound: SwitchSound::load(),
             status_item: status_bar.statusItemWithLength(NSVariableStatusItemLength),
@@ -176,6 +175,7 @@ impl Controller {
             self.enable_tap();
         }
         self.show_mode();
+        self.schedule_next_checks();
     }
 
     fn enable_tap(&self) {
@@ -217,6 +217,7 @@ impl Controller {
             self.follow_permission(is_permitted());
             self.follow_openkey();
             self.follow_secure_input();
+            self.schedule_next_checks();
         });
     }
 
@@ -312,6 +313,9 @@ impl Controller {
             );
             timer.setTolerance(seconds / 2.0);
             NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+            if let Some(old_timer) = self.ivars().check_timer.replace(Some(timer)) {
+                old_timer.invalidate();
+            }
         }
     }
 
