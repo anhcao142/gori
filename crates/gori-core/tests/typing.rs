@@ -404,7 +404,29 @@ fn cancels_a_modifier_pressed_twice() {
 }
 
 #[test]
-fn keeps_both_letters_of_words_outside_the_list() {
+fn a_repeated_tone_key_cancels_the_tone_for_the_rest_of_the_word() {
+    assert_typed(&[
+        ("gorr", "gor"),
+        ("gorri", "gori"),
+        ("gorri ", "gori "),
+        ("Gorri ", "Gori "),
+        ("GORRI ", "GORI "),
+        ("gorr ", "gor "),
+        ("gorri<", "gor"),
+        ("gorri<<<oi ", "goi "),
+        ("tussan ", "tusan "),
+        ("miffa ", "mifa "),
+        ("boxxi ", "boxi "),
+        ("pass ", "pass "),
+        ("off ", "off "),
+        ("coffee ", "coffee "),
+        ("www", "www"),
+        ("aaaa", "aaaa"),
+    ]);
+}
+
+#[test]
+fn keeps_both_letters_of_english_words_and_camel_case_names() {
     for word in [
         "currentUser",
         "errorMessage",
@@ -431,7 +453,7 @@ fn keeps_both_letters_of_words_outside_the_list() {
         ("tesst", "test"),
         ("russt ", "rust "),
         ("tooo ", "too "),
-        ("yess ", "yess "),
+        ("yess ", "yes "),
         ("ww ", "w "),
         ("WW ", "W "),
         ("maxx ", "max "),

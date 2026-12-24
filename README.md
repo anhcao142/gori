@@ -28,6 +28,8 @@ Gori checks each word against Vietnamese spelling and a list of common English w
 | `chayj test xong` | chạy test xong | `test` could be "tét", but it is on the English list |
 | `it is too` | it is too | `too` stays English after an English word |
 | `too` | tô | On its own, `too` is Vietnamese |
+| `gorri` | gori | The second `r` removes the mark that the first one added |
+| `current` | current | English words with a double letter keep both letters |
 
 A word on the English list may look Vietnamese while you type it. It changes back when you press space,
 type punctuation, or leave the word with a click, an arrow key or a shortcut. If Gori picks the wrong

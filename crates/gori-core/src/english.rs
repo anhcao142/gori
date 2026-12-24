@@ -1,5 +1,6 @@
 const ENGLISH: &str = include_str!("../data/english.txt");
 const AFTER_ENGLISH: &str = include_str!("../data/after_english.txt");
+const DOUBLED: &str = include_str!("../data/doubled.txt");
 
 /// Reports whether a lowercase word should stay English instead of converting to Vietnamese,
 /// using the previous word and `is_after_english` for words that could be either language.
@@ -37,9 +38,15 @@ pub fn starts_listed(prefix: &str) -> bool {
     starts_english(prefix) || AFTER_ENGLISH.lines().any(|line| line.starts_with(prefix))
 }
 
+pub fn has_doubled_letter(prefix: &str) -> bool {
+    DOUBLED
+        .lines()
+        .any(|line| line.starts_with(prefix) || prefix.starts_with(line))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AFTER_ENGLISH, ENGLISH};
+    use super::{AFTER_ENGLISH, DOUBLED, ENGLISH};
     use crate::{is_collapse_wanted, telex, text_at_separator};
 
     fn after_english_words() -> Vec<&'static str> {
@@ -83,6 +90,19 @@ mod tests {
                 }
             });
             assert!(is_changed, "{word} needs no list");
+        }
+    }
+
+    #[test]
+    fn doubled_words_are_sorted_and_cancel_a_tone() {
+        let words: Vec<&str> = DOUBLED.lines().collect();
+        assert_sorted_lower_case(&words);
+        for word in words {
+            let is_cancelled = (1..=word.len()).any(|end| {
+                let rendering = telex::render(&word[..end]);
+                rendering.is_some_and(|rendering| rendering.keys_after_cancel == Some(0))
+            });
+            assert!(is_cancelled, "{word} needs no list");
         }
     }
 }

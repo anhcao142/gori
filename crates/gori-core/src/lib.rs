@@ -2,6 +2,8 @@ mod english;
 mod syllable;
 mod telex;
 
+use telex::Rendering;
+
 const MAX_TRACKED_KEYS: usize = 16;
 const MAX_REMOVED_KEYS: usize = 5;
 const UNITS: [&str; 4] = ["w", "kw", "mw", "vw"];
@@ -234,10 +236,13 @@ fn text_while_typing(raw: &str) -> String {
         return rendering.text;
     }
     let is_english = english::starts_english(&raw.to_ascii_lowercase());
-    if is_english || !is_collapse_wanted(&rendering.text) {
+    if is_english {
         return raw.to_string();
     }
-    rendering.text
+    if is_collapse_wanted(&rendering.text) || is_tone_cancelled(raw, &rendering) {
+        return rendering.text;
+    }
+    raw.to_string()
 }
 
 fn text_at_separator(raw: &str) -> String {
@@ -246,7 +251,7 @@ fn text_at_separator(raw: &str) -> String {
     };
     let is_word = match rendering.keys_after_cancel {
         Some(0) if raw.ends_with(['w', 'W', 'x', 'X', 'j', 'J']) => true,
-        Some(_) => is_collapsed_word(&rendering.text),
+        Some(_) => is_collapsed_word(&rendering.text) || is_tone_cancelled(raw, &rendering),
         None => rendering.is_complete,
     };
     if is_word {
@@ -254,6 +259,21 @@ fn text_at_separator(raw: &str) -> String {
     } else {
         raw.to_string()
     }
+}
+
+fn is_tone_cancelled(raw: &str, rendering: &Rendering) -> bool {
+    let Some(later_key_count) = rendering.keys_after_cancel else {
+        return false;
+    };
+    let typed_keys: Vec<char> = raw.chars().collect();
+    let [.., first, second] = typed_keys[..typed_keys.len() - later_key_count] else {
+        return false;
+    };
+    let is_new_camel_case_word = first.is_lowercase() && second.is_uppercase();
+    syllable::is_tone_key(second.to_ascii_lowercase())
+        && rendering.text.is_ascii()
+        && !is_new_camel_case_word
+        && !english::has_doubled_letter(&raw.to_ascii_lowercase())
 }
 
 fn is_collapse_wanted(collapsed: &str) -> bool {
