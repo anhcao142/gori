@@ -57,6 +57,8 @@ impl Drop for TemporaryDirectory {
     }
 }
 
+/// Checks for a newer release, installs it if the user agrees, and restarts Gori. Runs the
+/// download and system alerts synchronously on the calling thread.
 pub fn run_with_alerts() {
     if let Err(reason) = check_and_install() {
         log::write(&format!("update failed: {reason}"));
@@ -64,6 +66,7 @@ pub fn run_with_alerts() {
     }
 }
 
+/// Returns the path to the running app bundle.
 pub fn bundle_path() -> PathBuf {
     NSBundle::mainBundle().bundlePath().to_string().into()
 }

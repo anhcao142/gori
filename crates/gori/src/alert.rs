@@ -11,12 +11,14 @@ use crate::update::bundle_path;
 const NO_TIMEOUT: f64 = 0.0;
 const RESPONSE_MASK: usize = 0b11;
 
+/// Shows a system alert and blocks the calling thread until the user closes it.
 pub fn show(title: &str, message: &str) {
     ask(title, message, "OK", None);
 }
 
-// macOS draws this alert in another process. An `NSAlert` would leave about 8 MB in Gori after it
-// closes.
+/// Shows a system alert and blocks the calling thread until the user responds, returning `true`
+/// when the user picks `confirm`. macOS draws this alert in another process. An `NSAlert` would
+/// leave about 8 MB in Gori after it closes.
 pub fn ask(title: &str, message: &str, confirm: &str, cancel: Option<&str>) -> bool {
     let icon = CFURL::from_file_path(bundle_path().join("Contents/Resources/Gori.icns"));
     let title = CFString::from_str(title);
