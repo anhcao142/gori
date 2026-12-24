@@ -1,0 +1,309 @@
+use std::ffi::{c_char, c_int, c_uint, CString, OsStr};
+use std::fs;
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::log;
+
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+const RELEASE_URL: &str = "https://github.com/anhcao142/gori/releases/latest/download/Gori.zip";
+const MAX_DOWNLOAD_SECONDS: &str = "60";
+const MAX_DOWNLOAD_BYTES: &str = "52428800";
+const SIGNATURE_REQUIREMENT: &str = r#"identifier "io.github.anhcao142.gori" and certificate leaf = H"513C9E1A6DFAE26A6740BBE98CDF8E906F353CE9""#;
+const REOPEN_SCRIPT: &str =
+    r#"while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open "$2""#;
+
+const RENAME_SWAP: c_uint = 2;
+
+extern "C" {
+    fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
+}
+
+pub enum Outcome {
+    UpToDate,
+    Available(Update),
+    Installed,
+}
+
+pub struct Update {
+    pub version: String,
+    directory: TemporaryDirectory,
+}
+
+struct TemporaryDirectory {
+    path: PathBuf,
+}
+
+impl TemporaryDirectory {
+    fn new() -> Result<Self, String> {
+        let path = run(
+            Command::new("/usr/bin/mktemp").arg("-d"),
+            "A temporary folder could not be created.",
+        )?;
+        Ok(Self { path: path.into() })
+    }
+
+    fn app(&self) -> PathBuf {
+        self.path.join("Gori.app")
+    }
+}
+
+impl Drop for TemporaryDirectory {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.path) {
+            log::write(&format!("temporary update folder not deleted: {error}"));
+        }
+    }
+}
+
+pub fn check() -> Result<Outcome, String> {
+    log::write("update check started");
+    find_update().inspect_err(|reason| log_failure(reason))
+}
+
+pub fn install(update: Update, bundle: &Path) -> Result<Outcome, String> {
+    install_app(&update.directory.app(), bundle).inspect_err(|reason| log_failure(reason))?;
+    log::write(&format!("update installed: {}", update.version));
+    Ok(Outcome::Installed)
+}
+
+pub fn reopen_after_exit(bundle: &Path) -> io::Result<()> {
+    // When an app exits, launchd can also end the processes left in its process group.
+    Command::new("/bin/sh")
+        .args(["-c", REOPEN_SCRIPT, "sh"])
+        .arg(std::process::id().to_string())
+        .arg(bundle)
+        .process_group(0)
+        .spawn()?;
+    Ok(())
+}
+
+fn find_update() -> Result<Outcome, String> {
+    let directory = TemporaryDirectory::new()?;
+    let archive = directory.path.join("Gori.zip");
+    download(&archive)?;
+    run(
+        Command::new("/usr/bin/ditto")
+            .arg("-xk")
+            .arg(&archive)
+            .arg(&directory.path),
+        "The download could not be unpacked.",
+    )?;
+
+    let app = directory.app();
+    verify(&app)?;
+    let version = read_version(&app)?;
+    log::write(&format!("update check found version {version}"));
+    if !is_newer(&version, CURRENT_VERSION)? {
+        return Ok(Outcome::UpToDate);
+    }
+    Ok(Outcome::Available(Update { version, directory }))
+}
+
+fn download(archive: &Path) -> Result<(), String> {
+    run(
+        Command::new("/usr/bin/curl")
+            .args(["--fail", "--silent", "--show-error", "--location"])
+            .args(["--proto", "=https", "--proto-redir", "=https"])
+            .args(["--max-time", MAX_DOWNLOAD_SECONDS])
+            .args(["--max-filesize", MAX_DOWNLOAD_BYTES])
+            .arg("--output")
+            .arg(archive)
+            .arg(RELEASE_URL),
+        "The latest version could not be downloaded.",
+    )?;
+    Ok(())
+}
+
+fn verify(app: &Path) -> Result<(), String> {
+    run(
+        Command::new("/usr/bin/codesign")
+            .args(["--verify", "--strict"])
+            .arg(format!("-R={SIGNATURE_REQUIREMENT}"))
+            .arg(app),
+        "The new version did not pass the signature check.",
+    )?;
+    Ok(())
+}
+
+fn read_version(app: &Path) -> Result<String, String> {
+    run(
+        Command::new("/usr/bin/plutil")
+            .args(["-extract", "CFBundleShortVersionString", "raw"])
+            .arg(app.join("Contents/Info.plist")),
+        "The version of the download could not be read.",
+    )
+}
+
+fn is_newer(version: &str, current: &str) -> Result<bool, String> {
+    Ok(parse_version(version)? > parse_version(current)?)
+}
+
+fn parse_version(text: &str) -> Result<[u32; 3], String> {
+    let numbers: Option<Vec<u32>> = text.split('.').map(|part| part.parse().ok()).collect();
+    numbers
+        .and_then(|numbers| numbers.try_into().ok())
+        .ok_or_else(|| format!("\"{text}\" is not a version Gori can read."))
+}
+
+fn install_app(app: &Path, bundle: &Path) -> Result<(), String> {
+    if bundle.extension() != Some(OsStr::new("app")) {
+        return Err("Gori is not running from an app that can be replaced.".to_string());
+    }
+    let name = bundle.file_name().unwrap_or_default().to_string_lossy();
+    let new_bundle = bundle.with_file_name(format!(".{name}.new"));
+    // An update that was cut off can leave this behind, and it would make every later one fail.
+    remove_leftover(&new_bundle)?;
+
+    let result = copy_verified(app, &new_bundle).and_then(|()| {
+        swap(bundle, &new_bundle)
+            .map_err(|error| format!("The new version could not be put in place: {error}."))
+    });
+    // After a swap this is the old version.
+    if let Err(error) = fs::remove_dir_all(&new_bundle) {
+        log::write(&format!("{} not deleted: {error}", new_bundle.display()));
+    }
+    result
+}
+
+fn remove_leftover(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    fs::remove_dir_all(path).map_err(|error| {
+        format!(
+            "{} from an earlier update could not be deleted: {error}.",
+            path.display()
+        )
+    })
+}
+
+fn copy_verified(app: &Path, new_bundle: &Path) -> Result<(), String> {
+    run(
+        Command::new("/usr/bin/ditto").arg(app).arg(new_bundle),
+        "The new version could not be copied to the folder Gori is in.",
+    )?;
+    verify(new_bundle)
+}
+
+/// Exchanges two bundles in one step, so a crash cannot leave the folder without an app.
+fn swap(bundle: &Path, new_bundle: &Path) -> io::Result<()> {
+    let bundle = CString::new(bundle.as_os_str().as_bytes())?;
+    let new_bundle = CString::new(new_bundle.as_os_str().as_bytes())?;
+    let status = unsafe { renamex_np(new_bundle.as_ptr(), bundle.as_ptr(), RENAME_SWAP) };
+    if status != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn run(command: &mut Command, failure: &str) -> Result<String, String> {
+    let output = command.output().map_err(|error| {
+        log::write(&format!("{:?}: {error}", command.get_program()));
+        failure.to_string()
+    })?;
+    if !output.status.success() {
+        let details = String::from_utf8_lossy(&output.stderr);
+        log::write(&format!("{:?}: {}", command.get_program(), details.trim()));
+        return Err(failure.to_string());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn log_failure(reason: &str) {
+    log::write(&format!("update failed: {reason}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Folder {
+        directory: TemporaryDirectory,
+    }
+
+    impl Folder {
+        fn new() -> Self {
+            Self {
+                directory: TemporaryDirectory::new().unwrap(),
+            }
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.directory.path.join(name)
+        }
+
+        fn add_bundle(&self, name: &str, content: &str) -> PathBuf {
+            let bundle = self.path(name);
+            fs::create_dir(&bundle).unwrap();
+            fs::write(bundle.join("content"), content).unwrap();
+            bundle
+        }
+    }
+
+    fn content(bundle: &Path) -> String {
+        fs::read_to_string(bundle.join("content")).unwrap()
+    }
+
+    #[test]
+    fn only_a_higher_version_is_newer() {
+        for (version, current, expected) in [
+            ("0.1.0", "0.1.0", false),
+            ("0.1.1", "0.1.0", true),
+            ("0.2.0", "0.1.0", true),
+            ("0.0.9", "0.1.0", false),
+            ("0.10.0", "0.9.0", true),
+            ("0.9.0", "0.10.0", false),
+        ] {
+            assert_eq!(
+                is_newer(version, current),
+                Ok(expected),
+                "{version} vs {current}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_version_that_is_not_three_numbers_is_an_error() {
+        for text in ["", "1", "0.1", "0.1.0.0", "0.1.x", "v0.1.0", "0.1.-1"] {
+            assert!(is_newer(text, "0.1.0").is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_swap_exchanges_the_bundles() {
+        let folder = Folder::new();
+        let bundle = folder.add_bundle("Gori.app", "old");
+        let new_bundle = folder.add_bundle("new", "new");
+
+        swap(&bundle, &new_bundle).unwrap();
+
+        assert_eq!(content(&bundle), "new");
+        assert_eq!(content(&new_bundle), "old");
+    }
+
+    #[test]
+    fn a_failed_swap_keeps_the_old_bundle() {
+        let folder = Folder::new();
+        let bundle = folder.add_bundle("Gori.app", "old");
+
+        assert!(swap(&bundle, &folder.path("new")).is_err());
+
+        assert_eq!(content(&bundle), "old");
+    }
+
+    #[test]
+    fn a_folder_that_is_not_an_app_is_left_alone() {
+        let folder = Folder::new();
+        let bundle = folder.add_bundle("debug", "old");
+        let app = folder.add_bundle("Gori.app", "new");
+
+        assert!(install_app(&app, &bundle).is_err());
+
+        assert_eq!(content(&bundle), "old");
+    }
+}
