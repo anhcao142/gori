@@ -98,11 +98,15 @@ mod tests {
         let words: Vec<&str> = DOUBLED.lines().collect();
         assert_sorted_lower_case(&words);
         for word in words {
-            let is_cancelled = (1..=word.len()).any(|end| {
-                let rendering = telex::render(&word[..end]);
-                rendering.is_some_and(|rendering| rendering.keys_after_cancel == Some(0))
+            let is_used = (1..=word.len()).any(|end| {
+                telex::render(&word[..end]).is_some_and(|rendering| {
+                    let is_tone_key = word[..end].ends_with(['s', 'f', 'r', 'x', 'j']);
+                    rendering.keys_after_cancel == Some(0)
+                        && is_tone_key
+                        && rendering.text.is_ascii()
+                })
             });
-            assert!(is_cancelled, "{word} needs no list");
+            assert!(is_used, "{word} needs no list");
         }
     }
 }

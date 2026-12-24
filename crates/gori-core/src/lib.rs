@@ -262,15 +262,18 @@ fn text_at_separator(raw: &str) -> String {
 }
 
 fn is_tone_cancelled(raw: &str, rendering: &Rendering) -> bool {
+    // Option+Z cannot bring back the typed keys of a longer word.
+    if raw.len() > MAX_TRACKED_KEYS {
+        return false;
+    }
     let Some(later_key_count) = rendering.keys_after_cancel else {
         return false;
     };
-    let typed_keys: Vec<char> = raw.chars().collect();
-    let [.., first, second] = typed_keys[..typed_keys.len() - later_key_count] else {
+    let [.., first, second] = raw.as_bytes()[..raw.len() - later_key_count] else {
         return false;
     };
-    let is_new_camel_case_word = first.is_lowercase() && second.is_uppercase();
-    syllable::is_tone_key(second.to_ascii_lowercase())
+    let is_new_camel_case_word = first.is_ascii_lowercase() && second.is_ascii_uppercase();
+    syllable::is_tone_key(char::from(second.to_ascii_lowercase()))
         && rendering.text.is_ascii()
         && !is_new_camel_case_word
         && !english::has_doubled_letter(&raw.to_ascii_lowercase())

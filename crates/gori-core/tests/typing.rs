@@ -426,6 +426,43 @@ fn a_repeated_tone_key_cancels_the_tone_for_the_rest_of_the_word() {
 }
 
 #[test]
+fn a_corrected_typo_keeps_both_letters_of_an_english_word() {
+    assert_typed(&[
+        ("coffea<e ", "coffee "),
+        ("coffr<ee ", "coffee "),
+        ("horribla<e ", "horrible "),
+        ("possiblq<e ", "possible "),
+        ("affecq<t ", "affect "),
+    ]);
+}
+
+#[test]
+fn keeps_both_letters_of_other_forms_of_english_words() {
+    for word in [
+        "dissolving",
+        "narrating",
+        "baffling",
+        "terrified",
+        "hurried",
+        "territories",
+        "dissatisfaction",
+        "pessimism",
+        "sufficing",
+        "hissed",
+    ] {
+        assert_eq!(typed(&format!("{word} ")), format!("{word} "));
+    }
+}
+
+#[test]
+fn a_word_too_long_to_track_shows_the_typed_keys() {
+    assert_typed(&[
+        ("sysstatmonitorin", "systatmonitorin"),
+        ("sysstatmonitoring ", "sysstatmonitoring "),
+    ]);
+}
+
+#[test]
 fn keeps_both_letters_of_english_words_and_camel_case_names() {
     for word in [
         "currentUser",
