@@ -23,6 +23,7 @@ use objc2_foundation::{
     NSRunLoopCommonModes, NSString, NSTimer,
 };
 
+use crate::switch_sound::SwitchSound;
 use crate::tap::{InputMethod, Tap};
 use crate::update::{self, Outcome, Update};
 use crate::{log, login_item, secure_input};
@@ -52,6 +53,7 @@ pub struct Ivars {
     was_secure_input_on: Cell<bool>,
     tap_state: Cell<&'static str>,
     update_state: RefCell<UpdateState>,
+    switch_sound: Option<SwitchSound>,
     status_item: Retained<NSStatusItem>,
     update_item: Retained<NSMenuItem>,
     mode_item: Retained<NSMenuItem>,
@@ -173,6 +175,7 @@ impl Controller {
             was_secure_input_on: Cell::new(false),
             tap_state: Cell::new(""),
             update_state: RefCell::new(UpdateState::Idle),
+            switch_sound: SwitchSound::load(),
             status_item: status_bar.statusItemWithLength(NSVariableStatusItemLength),
             update_item: menu_item(
                 mtm,
@@ -193,6 +196,9 @@ impl Controller {
 
     pub fn toggle_mode(&self) {
         self.input_method().borrow_mut().toggle_mode();
+        if let Some(sound) = &self.ivars().switch_sound {
+            sound.play();
+        }
         self.show_mode();
     }
 

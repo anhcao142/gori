@@ -66,6 +66,7 @@ features = [
     "NSRunLoop",
     "NSString",
     "NSTimer",
+    "NSURL",
 ]
 
 [dependencies.objc2-service-management]

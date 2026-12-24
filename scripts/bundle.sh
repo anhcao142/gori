@@ -10,8 +10,9 @@ app=target/Gori.app
 certificate=513C9E1A6DFAE26A6740BBE98CDF8E906F353CE9
 
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/gori "$app/Contents/MacOS/gori"
+cp assets/Gori.icns "$app/Contents/Resources/Gori.icns"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -20,6 +21,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleExecutable</key>
     <string>gori</string>
+    <key>CFBundleIconFile</key>
+    <string>Gori</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.anhcao142.gori</string>
     <key>CFBundleInfoDictionaryVersion</key>
