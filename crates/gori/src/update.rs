@@ -83,6 +83,12 @@ pub fn reopen_after_exit(bundle: &Path) -> io::Result<()> {
 }
 
 fn find_update() -> Result<Outcome, String> {
+    if std::env::consts::ARCH != "aarch64" {
+        return Err(
+            "Updates are built for Apple silicon only. Please build the new version yourself."
+                .to_string(),
+        );
+    }
     let directory = TemporaryDirectory::new()?;
     let archive = directory.path.join("Gori.zip");
     download(&archive)?;

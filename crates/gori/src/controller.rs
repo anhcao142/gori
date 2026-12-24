@@ -256,6 +256,7 @@ impl Controller {
             self.ivars().tap.borrow().is_none()
         };
         if is_settled {
+            self.show_mode();
             return;
         }
         // A tap that macOS does not turn on again is replaced, so Gori need not be restarted.
@@ -340,7 +341,7 @@ impl Controller {
     }
 
     fn status_title(&self) -> &'static NSString {
-        if self.ivars().tap.borrow().is_none() {
+        if !self.is_tap_on() {
             return ns_string!("!");
         }
         if self.input_method().borrow().is_vietnamese() {
