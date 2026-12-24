@@ -5,6 +5,7 @@ mod login_item;
 mod mode_switch;
 mod output;
 mod secure_input;
+mod switch_sound;
 mod tap;
 mod update;
 
