@@ -6,9 +6,11 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::log;
+use objc2_foundation::NSBundle;
 
-pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+use crate::{alert, log};
+
+const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const RELEASE_URL: &str = "https://github.com/anhcao142/gori/releases/latest/download/Gori.zip";
 const MAX_DOWNLOAD_SECONDS: &str = "60";
@@ -20,17 +22,12 @@ const REOPEN_SCRIPT: &str =
 const RENAME_SWAP: c_uint = 2;
 
 extern "C" {
+    fn _exit(status: c_int) -> !;
     fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
 }
 
-pub enum Outcome {
-    UpToDate,
-    Available(Update),
-    Installed,
-}
-
-pub struct Update {
-    pub version: String,
+struct Update {
+    version: String,
     directory: TemporaryDirectory,
 }
 
@@ -60,18 +57,58 @@ impl Drop for TemporaryDirectory {
     }
 }
 
-pub fn check() -> Result<Outcome, String> {
+/// Checks for a newer release, installs it if the user agrees, and restarts Gori. Runs the
+/// download and system alerts synchronously on the calling thread.
+pub fn run_with_alerts() {
+    if let Err(reason) = check_and_install() {
+        log::write(&format!("update failed: {reason}"));
+        alert::show("Could not update Gori", &reason);
+    }
+}
+
+/// Returns the path to the running app bundle.
+pub fn bundle_path() -> PathBuf {
+    NSBundle::mainBundle().bundlePath().to_string().into()
+}
+
+fn check_and_install() -> Result<(), String> {
     log::write("update check started");
-    find_update().inspect_err(|reason| log_failure(reason))
-}
-
-pub fn install(update: Update, bundle: &Path) -> Result<Outcome, String> {
-    install_app(&update.directory.app(), bundle).inspect_err(|reason| log_failure(reason))?;
+    let current_version = format!("You have version {CURRENT_VERSION}.");
+    let Some(update) = find_update()? else {
+        alert::show("Gori is up to date", &current_version);
+        return Ok(());
+    };
+    let title = format!("Gori {} is available", update.version);
+    if !alert::ask(
+        &title,
+        &current_version,
+        "Update and Restart",
+        Some("Later"),
+    ) {
+        return Ok(());
+    }
+    let bundle = bundle_path();
+    install_app(&update.directory.app(), &bundle)?;
     log::write(&format!("update installed: {}", update.version));
-    Ok(Outcome::Installed)
+    drop(update);
+    restart(&bundle);
+    Ok(())
 }
 
-pub fn reopen_after_exit(bundle: &Path) -> io::Result<()> {
+fn restart(bundle: &Path) {
+    if let Err(error) = reopen_after_exit(bundle) {
+        log::write(&format!("restart failed: {error}"));
+        alert::show(
+            "Could not restart Gori",
+            "The update is installed. Please quit Gori and open it again.",
+        );
+        return;
+    }
+    // This runs outside the main thread, where `exit` could clean up what AppKit still uses.
+    unsafe { _exit(0) };
+}
+
+fn reopen_after_exit(bundle: &Path) -> io::Result<()> {
     // When an app exits, launchd can also end the processes left in its process group.
     Command::new("/bin/sh")
         .args(["-c", REOPEN_SCRIPT, "sh"])
@@ -82,7 +119,7 @@ pub fn reopen_after_exit(bundle: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn find_update() -> Result<Outcome, String> {
+fn find_update() -> Result<Option<Update>, String> {
     if std::env::consts::ARCH != "aarch64" {
         return Err(
             "Updates are built for Apple silicon only. Please build the new version yourself."
@@ -105,9 +142,9 @@ fn find_update() -> Result<Outcome, String> {
     let version = read_version(&app)?;
     log::write(&format!("update check found version {version}"));
     if !is_newer(&version, CURRENT_VERSION)? {
-        return Ok(Outcome::UpToDate);
+        return Ok(None);
     }
-    Ok(Outcome::Available(Update { version, directory }))
+    Ok(Some(Update { version, directory }))
 }
 
 fn download(archive: &Path) -> Result<(), String> {
@@ -218,10 +255,6 @@ fn run(command: &mut Command, failure: &str) -> Result<String, String> {
         return Err(failure.to_string());
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-fn log_failure(reason: &str) {
-    log::write(&format!("update failed: {reason}"));
 }
 
 #[cfg(test)]

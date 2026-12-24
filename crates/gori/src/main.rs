@@ -1,3 +1,4 @@
+mod alert;
 mod controller;
 mod key;
 mod log;

@@ -1,17 +1,14 @@
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationDelegate,
-    NSBaselineOffsetAttributeName, NSControlStateValue, NSControlStateValueOff,
-    NSControlStateValueOn, NSFont, NSFontAttributeName, NSFontWeightMedium, NSMenu, NSMenuDelegate,
-    NSMenuItem, NSRunningApplication, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
-    NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSApplication, NSApplicationDelegate, NSBaselineOffsetAttributeName, NSControlStateValue,
+    NSControlStateValueOff, NSControlStateValueOn, NSFont, NSFontAttributeName, NSFontWeightMedium,
+    NSMenu, NSMenuDelegate, NSMenuItem, NSRunningApplication, NSStatusBar, NSStatusItem,
+    NSVariableStatusItemLength, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
     NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_application_services::{
@@ -19,16 +16,16 @@ use objc2_application_services::{
 };
 use objc2_core_foundation::{CFBoolean, CFDictionary};
 use objc2_foundation::{
-    ns_string, NSAttributedString, NSBundle, NSDictionary, NSNotification, NSNumber, NSRunLoop,
+    ns_string, NSAttributedString, NSDictionary, NSNotification, NSNumber, NSRunLoop,
     NSRunLoopCommonModes, NSString, NSTimer,
 };
 
 use crate::switch_sound::SwitchSound;
 use crate::tap::{InputMethod, Tap};
-use crate::update::{self, Outcome, Update};
-use crate::{log, login_item, secure_input};
+use crate::{alert, log, login_item, secure_input, update};
 
 const CHECK_SECONDS: f64 = 1.0;
+const CHECK_SECONDS_WITH_TAP_ON: f64 = 10.0;
 const STATUS_FONT_SIZE: f64 = 17.0;
 const STATUS_BASELINE_OFFSET: f64 = -1.5;
 const POST_EVENT_REQUEST: u32 = 0;
@@ -39,12 +36,6 @@ extern "C" {
     fn IOHIDCheckAccess(request_type: u32) -> u32;
 }
 
-enum UpdateState {
-    Idle,
-    Running(Receiver<Result<Outcome, String>>),
-    Finished(Result<Outcome, String>),
-}
-
 pub struct Ivars {
     input_method: RefCell<InputMethod>,
     tap: RefCell<Option<Tap>>,
@@ -52,7 +43,8 @@ pub struct Ivars {
     was_openkey_running: Cell<bool>,
     was_secure_input_on: Cell<bool>,
     tap_state: Cell<&'static str>,
-    update_state: RefCell<UpdateState>,
+    check_timer: RefCell<Option<Retained<NSTimer>>>,
+    update_thread: RefCell<Option<JoinHandle<()>>>,
     switch_sound: Option<SwitchSound>,
     status_item: Retained<NSStatusItem>,
     update_item: Retained<NSMenuItem>,
@@ -76,10 +68,8 @@ define_class!(
         fn application_did_finish_launching(&self, _notification: &NSNotification) {
             self.show_mode();
             request_permission();
-            self.follow_permission(is_permitted());
-            self.follow_openkey();
+            self.follow_system();
             self.observe_focus();
-            self.schedule_checks();
         }
     }
 
@@ -96,9 +86,12 @@ define_class!(
     impl Controller {
         #[unsafe(method(updateItemClicked:))]
         fn update_item_clicked(&self, _sender: &AnyObject) {
-            let is_idle = matches!(*self.ivars().update_state.borrow(), UpdateState::Idle);
-            if is_idle {
-                self.start_update_step(update::check);
+            let mut update_thread = self.ivars().update_thread.borrow_mut();
+            let is_running = update_thread
+                .as_ref()
+                .is_some_and(|thread| !thread.is_finished());
+            if !is_running {
+                *update_thread = Some(thread::spawn(update::run_with_alerts));
             }
         }
 
@@ -110,56 +103,20 @@ define_class!(
         #[unsafe(method(loginItemClicked:))]
         fn login_item_clicked(&self, _sender: &AnyObject) {
             if let Err(error) = login_item::toggle() {
-                self.show_alert(
-                    ns_string!("Could not change Start at Login"),
-                    &error.localizedDescription(),
-                );
+                let reason = error.localizedDescription().to_string();
+                thread::spawn(move || alert::show("Could not change Start at Login", &reason));
             }
         }
 
         #[unsafe(method(focusChanged:))]
         fn focus_changed(&self, _notification: &NSNotification) {
             self.ivars().has_focus_changed.set(true);
+            self.follow_system();
         }
 
         #[unsafe(method(runChecks:))]
         fn run_checks(&self, _timer: &NSTimer) {
-            // AppKit drains its own pool only when the app gets an event, which is rare here.
-            autoreleasepool(|_| {
-                self.follow_permission(is_permitted());
-                self.follow_openkey();
-                self.follow_secure_input();
-                self.follow_update();
-            });
-        }
-
-        #[unsafe(method(warnAboutOpenkey:))]
-        fn warn_about_openkey(&self, _timer: &NSTimer) {
-            self.show_alert(
-                ns_string!("OpenKey is running"),
-                ns_string!("Gori and OpenKey would both edit what you type. Please quit OpenKey."),
-            );
-        }
-
-        #[unsafe(method(showUpdateResult:))]
-        fn show_update_result(&self, _timer: &NSTimer) {
-            // The result stays in place while another alert is open, and the next check tries again.
-            if self.is_alert_open() {
-                return;
-            }
-            match self.take_update_result() {
-                Some(Ok(Outcome::UpToDate)) => self.show_alert(
-                    ns_string!("Gori is up to date"),
-                    &current_version_text(),
-                ),
-                Some(Ok(Outcome::Available(update))) => self.offer_update(update),
-                Some(Ok(Outcome::Installed)) => self.restart(),
-                Some(Err(reason)) => self.show_alert(
-                    ns_string!("Could not update Gori"),
-                    &NSString::from_str(&reason),
-                ),
-                None => {}
-            }
+            self.follow_system();
         }
     }
 );
@@ -174,7 +131,8 @@ impl Controller {
             was_openkey_running: Cell::new(false),
             was_secure_input_on: Cell::new(false),
             tap_state: Cell::new(""),
-            update_state: RefCell::new(UpdateState::Idle),
+            check_timer: RefCell::new(None),
+            update_thread: RefCell::new(None),
             switch_sound: SwitchSound::load(),
             status_item: status_bar.statusItemWithLength(NSVariableStatusItemLength),
             update_item: menu_item(
@@ -216,6 +174,8 @@ impl Controller {
         if is_permitted() {
             self.enable_tap();
         }
+        self.show_mode();
+        self.schedule_next_checks();
     }
 
     fn enable_tap(&self) {
@@ -249,6 +209,16 @@ impl Controller {
         menu.addItem(&quit_item);
         menu.setDelegate(Some(ProtocolObject::from_ref(self)));
         ivars.status_item.setMenu(Some(&menu));
+    }
+
+    fn follow_system(&self) {
+        // AppKit drains its own pool only when the app gets an event, which is rare here.
+        autoreleasepool(|_| {
+            self.follow_permission(is_permitted());
+            self.follow_openkey();
+            self.follow_secure_input();
+            self.schedule_next_checks();
+        });
     }
 
     fn follow_permission(&self, is_permitted: bool) {
@@ -327,16 +297,25 @@ impl Controller {
         }
     }
 
-    fn schedule_checks(&self) {
+    fn schedule_next_checks(&self) {
+        let seconds = if self.is_tap_on() {
+            CHECK_SECONDS_WITH_TAP_ON
+        } else {
+            CHECK_SECONDS
+        };
         unsafe {
             let timer = NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
-                CHECK_SECONDS,
+                seconds,
                 self,
                 sel!(runChecks:),
                 None,
-                true,
+                false,
             );
+            timer.setTolerance(seconds / 2.0);
             NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+            if let Some(old_timer) = self.ivars().check_timer.replace(Some(timer)) {
+                old_timer.invalidate();
+            }
         }
     }
 
@@ -366,113 +345,14 @@ impl Controller {
         let is_running = is_openkey_running();
         let was_running = self.ivars().was_openkey_running.replace(is_running);
         if is_running && !was_running {
-            self.schedule_alert(sel!(warnAboutOpenkey:));
+            thread::spawn(|| {
+                alert::show(
+                    "OpenKey is running",
+                    "Gori and OpenKey would both edit what you type. Please quit OpenKey.",
+                );
+            });
         }
     }
-
-    /// The alert blocks its caller until it is closed, and a timer does not fire again during
-    /// its own call. A separate timer lets the checks go on and waits for an open alert or menu
-    /// to close.
-    fn schedule_alert(&self, action: Sel) {
-        unsafe {
-            NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
-                0.0, self, action, None, false,
-            );
-        }
-    }
-
-    fn start_update_step(&self, step: impl FnOnce() -> Result<Outcome, String> + Send + 'static) {
-        let (sender, receiver) = mpsc::channel();
-        self.ivars()
-            .update_state
-            .replace(UpdateState::Running(receiver));
-        thread::spawn(move || sender.send(step()));
-    }
-
-    fn follow_update(&self) {
-        let mut state = self.ivars().update_state.borrow_mut();
-        if let UpdateState::Running(receiver) = &*state {
-            let result = match receiver.try_recv() {
-                Ok(result) => result,
-                Err(TryRecvError::Empty) => return,
-                Err(TryRecvError::Disconnected) => {
-                    Err("The update stopped unexpectedly.".to_string())
-                }
-            };
-            *state = UpdateState::Finished(result);
-        }
-        if matches!(*state, UpdateState::Finished(_)) {
-            self.schedule_alert(sel!(showUpdateResult:));
-        }
-    }
-
-    fn take_update_result(&self) -> Option<Result<Outcome, String>> {
-        let state = &self.ivars().update_state;
-        match state.replace(UpdateState::Idle) {
-            UpdateState::Finished(result) => Some(result),
-            unfinished => {
-                state.replace(unfinished);
-                None
-            }
-        }
-    }
-
-    fn offer_update(&self, update: Update) {
-        let title = NSString::from_str(&format!("Gori {} is available", update.version));
-        let buttons = [ns_string!("Update and Restart"), ns_string!("Later")];
-        if self.ask(&title, &current_version_text(), &buttons) {
-            let bundle = bundle_path();
-            self.start_update_step(move || update::install(update, &bundle));
-        }
-    }
-
-    fn restart(&self) {
-        if let Err(error) = update::reopen_after_exit(&bundle_path()) {
-            log::write(&format!("restart failed: {error}"));
-            self.show_alert(
-                ns_string!("Could not restart Gori"),
-                ns_string!("The update is installed. Please quit Gori and open it again."),
-            );
-            return;
-        }
-        NSApplication::sharedApplication(self.mtm()).terminate(None);
-    }
-
-    fn is_alert_open(&self) -> bool {
-        NSApplication::sharedApplication(self.mtm())
-            .modalWindow()
-            .is_some()
-    }
-
-    fn show_alert(&self, title: &NSString, message: &NSString) {
-        self.ask(title, message, &[]);
-    }
-
-    fn ask(&self, title: &NSString, message: &NSString, buttons: &[&NSString]) -> bool {
-        if self.is_alert_open() {
-            return false;
-        }
-        let mtm = self.mtm();
-        // The replacement, `activate`, needs macOS 14.
-        #[allow(deprecated)]
-        NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
-
-        let alert = NSAlert::new(mtm);
-        alert.setMessageText(title);
-        alert.setInformativeText(message);
-        for button in buttons {
-            alert.addButtonWithTitle(button);
-        }
-        alert.runModal() == NSAlertFirstButtonReturn
-    }
-}
-
-fn current_version_text() -> Retained<NSString> {
-    NSString::from_str(&format!("You have version {}.", update::CURRENT_VERSION))
-}
-
-fn bundle_path() -> PathBuf {
-    NSBundle::mainBundle().bundlePath().to_string().into()
 }
 
 /// Makes the menu bar letter about as tall as the icons next to it. It has no color of its own, so
