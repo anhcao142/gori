@@ -335,8 +335,13 @@ impl Controller {
     }
 
     fn show_mode(&self) {
-        if let Some(button) = self.ivars().status_item.button(self.mtm()) {
-            button.setAttributedTitle(&status_text(self.status_title()));
+        let Some(button) = self.ivars().status_item.button(self.mtm()) else {
+            return;
+        };
+        let title = self.status_title();
+        // AppKit redraws the menu bar item on every set, also when the text is the same.
+        if *button.title() != *title {
+            button.setAttributedTitle(&status_text(title));
         }
     }
 
