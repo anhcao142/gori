@@ -38,6 +38,8 @@ pub fn starts_listed(prefix: &str) -> bool {
     starts_english(prefix) || AFTER_ENGLISH.lines().any(|line| line.starts_with(prefix))
 }
 
+/// Reports whether a lowercase word or prefix matches an English word with a doubled tone key,
+/// so both letters stay instead of cancelling a tone.
 pub fn has_doubled_letter(prefix: &str) -> bool {
     DOUBLED
         .lines()
