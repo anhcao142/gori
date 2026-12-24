@@ -8,11 +8,14 @@ extern "C" {
     fn AudioServicesPlaySystemSound(sound_id: u32);
 }
 
+/// Holds the loaded macOS Tink sound used when the input mode switches.
 pub struct SwitchSound {
     id: u32,
 }
 
 impl SwitchSound {
+    /// Loads the macOS Tink sound for playback. Returns `None` when macOS cannot load the file, so
+    /// switching continues without sound.
     pub fn load() -> Option<Self> {
         let file = NSURL::fileURLWithPath(ns_string!("/System/Library/Sounds/Tink.aiff"));
         let mut id = 0;
@@ -24,9 +27,11 @@ impl SwitchSound {
         Some(Self { id })
     }
 
-    // The event tap holds the keyboard during this call. It takes under 2 ms, while NSSound took
-    // 10 to 190 ms to start.
+    /// Starts the switch sound without waiting for playback to finish.
     pub fn play(&self) {
+        // `AudioServicesPlaySystemSound` sends playback to the system sound server and returns
+        // right away. Higher-level players like `NSSound` do more work on the calling thread while
+        // the event tap holds the keyboard.
         unsafe { AudioServicesPlaySystemSound(self.id) };
     }
 }
