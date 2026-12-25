@@ -410,7 +410,7 @@ fn uses_the_previous_word_for_ambiguous_words() {
 }
 
 #[test]
-fn prefers_vietnamese_for_theme_there_and_these() {
+fn prefers_vietnamese_for_theme_there_these_and_this() {
     assert_typed(&[
         ("theme ", "thêm "),
         ("baams theme, ", "bấm thêm, "),
@@ -427,6 +427,11 @@ fn prefers_vietnamese_for_theme_there_and_these() {
         ("is there ", "is there "),
         ("all these ", "all these "),
         ("themes ", "themes "),
+        ("cais this, ", "cái thí, "),
+        ("anh this ", "anh thí "),
+        ("This is ", "This is "),
+        ("what is this ", "what is this "),
+        ("xong. This ", "xong. This "),
     ]);
 }
 
@@ -438,6 +443,9 @@ fn a_doubled_last_key_keeps_the_english_word() {
         ("cos theree", "có there"),
         ("cos theree ", "có there "),
         ("nhuw thesee, ", "như these, "),
+        ("cais thiss", "cái this"),
+        ("cais thiss, ", "cái this, "),
+        ("cais thiss<< ", "cái th "),
         ("THEREE ", "THERE "),
         ("carss ", "cars "),
         ("theree<", "ther"),
@@ -462,6 +470,7 @@ fn swaps_a_word_kept_english_by_a_doubled_key() {
     for (keys, english, vietnamese) in [
         ("cos theree ", "có there ", "có thể "),
         ("cos thesee ", "có these ", "có thế "),
+        ("this ", "this ", "thí "),
         ("theree", "there", "thể"),
     ] {
         let mut field = TextField::default();
