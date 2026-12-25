@@ -395,9 +395,11 @@ fn uses_the_previous_word_for_ambiguous_words() {
         ("em hoir a dad ", "em hỏi a đa "),
         ("support dad ", "support đa "),
         ("tooi dads ", "tôi đá "),
+        ("test dads ", "test đá "),
         ("the dads ", "the dads "),
         ("didd ", "did "),
         ("dadd ", "dad "),
+        ("dadds ", "dads "),
     ]);
 
     let mut field = TextField::default();
