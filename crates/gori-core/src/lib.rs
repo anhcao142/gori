@@ -210,9 +210,13 @@ impl Word {
     }
 
     fn drop_doubled_key(&mut self) {
-        let is_doubled = self.form == Form::Automatic
-            && telex::render(&self.raw)
-                .is_some_and(|rendering| is_english_doubled(&self.raw, &rendering));
+        let is_last_key_hidden =
+            self.raw.len() == self.shown.len() + 1 && self.raw.starts_with(&self.shown);
+        if self.form != Form::Automatic || !is_last_key_hidden {
+            return;
+        }
+        let is_doubled = telex::render(&self.raw)
+            .is_some_and(|rendering| is_english_doubled(&self.raw, &rendering));
         if is_doubled {
             self.raw.pop();
         }

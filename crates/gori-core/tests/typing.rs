@@ -448,6 +448,9 @@ fn a_doubled_last_key_keeps_the_english_word() {
         ("theree<<ef ", "thề "),
         ("theree<<<<ieengs ", "tiếng "),
         ("warranty ", "warranty "),
+        ("referred<<<f ", "rề "),
+        ("cos beerrs<< ", "có bể "),
+        ("cos therees<<s ", "có thế "),
         ("deferred ", "deferred "),
         ("wss://example.com ", "wss://example.com "),
         ("WSS ", "WSS "),
@@ -469,6 +472,16 @@ fn swaps_a_word_kept_english_by_a_doubled_key() {
         field.swap();
         assert_eq!(field.text, english);
     }
+}
+
+#[test]
+fn swap_keeps_a_doubled_key_that_is_still_shown() {
+    let mut field = TextField::default();
+    field.type_keys("referred<<");
+    assert_eq!(field.text, "referr");
+    field.swap();
+    field.swap();
+    assert_eq!(field.text, "referr");
 }
 
 #[test]
