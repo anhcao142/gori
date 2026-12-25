@@ -1,7 +1,7 @@
 const ENGLISH: &str = include_str!("../data/english.txt");
 const AFTER_ENGLISH: &str = include_str!("../data/after_english.txt");
 const DOUBLED: &str = include_str!("../data/doubled.txt");
-const ENGLISH_AT_SENTENCE_START: [&str; 2] = ["there", "these"];
+const ENGLISH_AT_SENTENCE_START: [&str; 3] = ["there", "these", "this"];
 
 /// Reports whether a lowercase word should stay English instead of converting to Vietnamese,
 /// using the previous word and `is_after_english` for words that could be either language.
