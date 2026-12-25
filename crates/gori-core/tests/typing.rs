@@ -380,6 +380,16 @@ fn uses_the_previous_word_for_ambiguous_words() {
         ("have\nbeen ", "have\nbên "),
         ("that too ", "that too "),
         ("k too ", "k tô "),
+        ("did, ", "đi, "),
+        ("lamf did, ", "làm đi, "),
+        ("merge did ", "merge đi "),
+        ("Did ", "Đi "),
+        ("how did ", "how did "),
+        ("What did ", "What did "),
+        ("they did, ", "they did, "),
+        ("didn't ", "didn't "),
+        ("toois dad ", "tối đa "),
+        ("my dad ", "my dad "),
     ]);
 
     let mut field = TextField::default();
