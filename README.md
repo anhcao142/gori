@@ -11,12 +11,13 @@ Accessibility permission. The menu can also start Gori at login.
 | Keys | What it does |
 | --- | --- |
 | Command+Shift, pressed and released together | Switches between Vietnamese and English |
-| Option+Z | Swaps the last word between Vietnamese and the keys you typed |
+| Option alone, or Option+Z | Swaps the last word between Vietnamese and the keys you typed |
 
 A short sound plays after each switch.
 
 Command+Shift does nothing while a password field or another app has secure input on. Use the menu
-instead. Option+Z works in Vietnamese mode only.
+instead. Both Option shortcuts work in Vietnamese mode only. Press and release Option quickly, with no other
+key or click.
 
 ## English words
 
@@ -35,7 +36,7 @@ Gori checks each word against Vietnamese spelling and a list of common English w
 
 A word on the English list may look Vietnamese while you type it. It changes back when you press space,
 type punctuation, or leave the word with a click, an arrow key or a shortcut. If Gori picks the wrong
-form, press Option+Z right after the word.
+form, press Option right after the word.
 
 ## When Vietnamese stops working
 
