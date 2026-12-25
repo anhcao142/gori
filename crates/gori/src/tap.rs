@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::NonNull;
+use std::time::Instant;
 
 use gori_core::Engine;
 use objc2_core_foundation::{
@@ -14,10 +15,15 @@ use objc2_core_graphics::{
 use crate::controller::Controller;
 use crate::key::{classify, Key};
 use crate::mode_switch::ModeSwitch;
+use crate::option_tap::OptionTap;
 use crate::output::post_edit;
 use crate::{log, secure_input};
 
+// macOS sends the volume, brightness and other media keys as this event, not as `KeyDown`.
+const SYSTEM_DEFINED: CGEventType = CGEventType(14);
+
 const EVENTS_OF_INTEREST: CGEventMask = event_mask(CGEventType::KeyDown)
+    | event_mask(SYSTEM_DEFINED)
     | event_mask(CGEventType::FlagsChanged)
     | event_mask(CGEventType::LeftMouseDown)
     | event_mask(CGEventType::RightMouseDown)
@@ -39,6 +45,7 @@ enum Outcome {
 pub struct InputMethod {
     engine: Engine,
     mode_switch: ModeSwitch,
+    option_tap: OptionTap,
     is_vietnamese: bool,
     key_count: usize,
 }
@@ -48,6 +55,7 @@ impl InputMethod {
         Self {
             engine: Engine::new(),
             mode_switch: ModeSwitch::default(),
+            option_tap: OptionTap::default(),
             is_vietnamese: true,
             key_count: 0,
         }
@@ -76,6 +84,7 @@ impl InputMethod {
     pub fn forget_input(&mut self) {
         self.engine = Engine::new();
         self.mode_switch = ModeSwitch::default();
+        self.option_tap = OptionTap::default();
     }
 
     fn handle(
@@ -87,6 +96,10 @@ impl InputMethod {
         match event_type {
             CGEventType::KeyDown => self.key_down(proxy, event),
             CGEventType::FlagsChanged => self.flags_changed(proxy, event),
+            SYSTEM_DEFINED => {
+                self.cancel_modifier_shortcuts();
+                Outcome::Pass
+            }
             _ => self.mouse_down(proxy),
         }
     }
@@ -94,24 +107,35 @@ impl InputMethod {
     fn flags_changed(&mut self, proxy: CGEventTapProxy, event: &CGEvent) -> Outcome {
         let flags = CGEvent::flags(Some(event));
         let is_switch = self.mode_switch.modifiers_changed(flags);
+        let is_option_tap = self.option_tap.modifiers_changed(flags, Instant::now());
         // With secure input on, the tap gets the modifiers but not the key pressed with them, so
         // Command+Shift+S would look like Command+Shift alone.
         if secure_input::is_on() {
             if is_switch {
                 log::write("Command+Shift ignored, secure input is on");
             }
-            self.mode_switch.key_or_mouse_down();
+            self.cancel_modifier_shortcuts();
             return Outcome::Pass;
         }
         if is_switch {
             self.leave_word(proxy);
             return Outcome::ToggleMode;
         }
+        if is_option_tap && self.is_vietnamese {
+            if let Some(edit) = self.engine.swap_last_word() {
+                post_edit(proxy, &edit);
+            }
+        }
         Outcome::Pass
     }
 
-    fn mouse_down(&mut self, proxy: CGEventTapProxy) -> Outcome {
+    fn cancel_modifier_shortcuts(&mut self) {
         self.mode_switch.key_or_mouse_down();
+        self.option_tap.key_or_mouse_down();
+    }
+
+    fn mouse_down(&mut self, proxy: CGEventTapProxy) -> Outcome {
+        self.cancel_modifier_shortcuts();
         self.leave_word(proxy);
         Outcome::Pass
     }
@@ -128,7 +152,7 @@ impl InputMethod {
     }
 
     fn key_down(&mut self, proxy: CGEventTapProxy, event: &CGEvent) -> Outcome {
-        self.mode_switch.key_or_mouse_down();
+        self.cancel_modifier_shortcuts();
         self.key_count += 1;
         if !self.is_vietnamese {
             return Outcome::Pass;

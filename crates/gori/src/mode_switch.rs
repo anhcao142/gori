@@ -2,7 +2,7 @@ use objc2_core_graphics::CGEventFlags;
 
 const SWITCH_MODIFIERS: CGEventFlags = CGEventFlags::MaskCommand.union(CGEventFlags::MaskShift);
 
-const ALL_MODIFIERS: CGEventFlags = SWITCH_MODIFIERS
+pub const ALL_MODIFIERS: CGEventFlags = SWITCH_MODIFIERS
     .union(CGEventFlags::MaskControl)
     .union(CGEventFlags::MaskAlternate)
     .union(CGEventFlags::MaskSecondaryFn);
