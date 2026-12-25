@@ -4,7 +4,7 @@ use objc2_core_graphics::CGEventFlags;
 
 use crate::mode_switch::ALL_MODIFIERS;
 
-const MAX_TAP: Duration = Duration::from_millis(500);
+const MAX_TAP: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -42,13 +42,10 @@ fn next_state(state: State, held: CGEventFlags, now: Instant) -> State {
     if held.is_empty() {
         return State::Released;
     }
-    if held != CGEventFlags::MaskAlternate {
-        return State::Spent;
+    if state == State::Released && held == CGEventFlags::MaskAlternate {
+        return State::Down(now);
     }
-    match state {
-        State::Released => State::Down(now),
-        State::Down(_) | State::Spent => state,
-    }
+    State::Spent
 }
 
 #[cfg(test)]
@@ -60,6 +57,8 @@ mod tests {
     const OPTION: CGEventFlags = CGEventFlags::MaskAlternate;
     const SHIFT: CGEventFlags = CGEventFlags::MaskShift;
     const COMMAND: CGEventFlags = CGEventFlags::MaskCommand;
+    const CONTROL: CGEventFlags = CGEventFlags::MaskControl;
+    const FN: CGEventFlags = CGEventFlags::MaskSecondaryFn;
     const CAPS_LOCK: CGEventFlags = CGEventFlags::MaskAlphaShift;
 
     enum Input {
@@ -96,7 +95,7 @@ mod tests {
 
     #[test]
     fn a_long_hold_is_not_a_tap() {
-        let inputs = [Modifiers(OPTION), Wait(501), Modifiers(NONE)];
+        let inputs = [Modifiers(OPTION), Wait(301), Modifiers(NONE)];
         assert_eq!(tap_count(&inputs), 0);
     }
 
@@ -108,7 +107,7 @@ mod tests {
 
     #[test]
     fn another_modifier_cancels_until_all_are_released() {
-        for other in [SHIFT, COMMAND] {
+        for other in [SHIFT, COMMAND, CONTROL, FN] {
             let option_first = [OPTION, OPTION | other, OPTION, NONE].map(Modifiers);
             assert_eq!(tap_count(&option_first), 0);
             let other_first = [other, OPTION | other, OPTION, NONE].map(Modifiers);
@@ -130,8 +129,14 @@ mod tests {
     }
 
     #[test]
-    fn caps_lock_does_not_cancel() {
+    fn a_tap_counts_while_caps_lock_is_on() {
         let inputs = [CAPS_LOCK, CAPS_LOCK | OPTION, CAPS_LOCK].map(Modifiers);
         assert_eq!(tap_count(&inputs), 1);
+    }
+
+    #[test]
+    fn pressing_caps_lock_while_option_is_down_cancels() {
+        let inputs = [OPTION, OPTION | CAPS_LOCK, CAPS_LOCK].map(Modifiers);
+        assert_eq!(tap_count(&inputs), 0);
     }
 }

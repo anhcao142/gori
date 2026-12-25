@@ -19,7 +19,11 @@ use crate::option_tap::OptionTap;
 use crate::output::post_edit;
 use crate::{log, secure_input};
 
+// macOS sends the volume, brightness and other media keys as this event, not as `KeyDown`.
+const SYSTEM_DEFINED: CGEventType = CGEventType(14);
+
 const EVENTS_OF_INTEREST: CGEventMask = event_mask(CGEventType::KeyDown)
+    | event_mask(SYSTEM_DEFINED)
     | event_mask(CGEventType::FlagsChanged)
     | event_mask(CGEventType::LeftMouseDown)
     | event_mask(CGEventType::RightMouseDown)
@@ -92,6 +96,10 @@ impl InputMethod {
         match event_type {
             CGEventType::KeyDown => self.key_down(proxy, event),
             CGEventType::FlagsChanged => self.flags_changed(proxy, event),
+            SYSTEM_DEFINED => {
+                self.cancel_modifier_shortcuts();
+                Outcome::Pass
+            }
             _ => self.mouse_down(proxy),
         }
     }
