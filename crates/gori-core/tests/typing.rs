@@ -410,6 +410,81 @@ fn uses_the_previous_word_for_ambiguous_words() {
 }
 
 #[test]
+fn prefers_vietnamese_for_theme_there_and_these() {
+    assert_typed(&[
+        ("theme ", "thêm "),
+        ("baams theme, ", "bấm thêm, "),
+        ("app theme ", "app thêm "),
+        ("dark theme ", "dark theme "),
+        ("The theme ", "The theme "),
+        ("cos there ", "có thể "),
+        ("nhuw these, ", "như thế, "),
+        ("anh there ", "anh thể "),
+        ("there is ", "there is "),
+        ("These are ", "These are "),
+        ("xong. There ", "xong. There "),
+        ("xong\nthese ", "xong\nthese "),
+        ("is there ", "is there "),
+        ("all these ", "all these "),
+        ("themes ", "themes "),
+    ]);
+}
+
+#[test]
+fn a_doubled_last_key_keeps_the_english_word() {
+    assert_typed(&[
+        ("themee", "theme"),
+        ("baams themee ", "bấm theme "),
+        ("cos theree", "có there"),
+        ("cos theree ", "có there "),
+        ("nhuw thesee, ", "như these, "),
+        ("THEREE ", "THERE "),
+        ("carss ", "cars "),
+        ("theree<", "ther"),
+        ("theree<e ", "there "),
+        ("theree <", "there"),
+        ("cos theree<e ", "có thể "),
+        ("cos theree <<<es ", "có thế "),
+        ("theree<<ef ", "thề "),
+        ("theree<<<<ieengs ", "tiếng "),
+        ("warranty ", "warranty "),
+        ("referred<<<f ", "rề "),
+        ("cos beerrs<< ", "có bể "),
+        ("cos therees<<s ", "có thế "),
+        ("deferred ", "deferred "),
+        ("wss://example.com ", "wss://example.com "),
+        ("WSS ", "WSS "),
+    ]);
+}
+
+#[test]
+fn swaps_a_word_kept_english_by_a_doubled_key() {
+    for (keys, english, vietnamese) in [
+        ("cos theree ", "có there ", "có thể "),
+        ("cos thesee ", "có these ", "có thế "),
+        ("theree", "there", "thể"),
+    ] {
+        let mut field = TextField::default();
+        field.type_keys(keys);
+        assert_eq!(field.text, english);
+        field.swap();
+        assert_eq!(field.text, vietnamese);
+        field.swap();
+        assert_eq!(field.text, english);
+    }
+}
+
+#[test]
+fn swap_keeps_a_doubled_key_that_is_still_shown() {
+    let mut field = TextField::default();
+    field.type_keys("referred<<");
+    assert_eq!(field.text, "referr");
+    field.swap();
+    field.swap();
+    assert_eq!(field.text, "referr");
+}
+
+#[test]
 fn cancels_a_modifier_pressed_twice() {
     assert_typed(&[
         ("tesst ", "test "),

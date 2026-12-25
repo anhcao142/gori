@@ -127,6 +127,7 @@ impl Engine {
             return;
         }
         let word = &mut self.word;
+        word.drop_doubled_key();
         let was_shown_as_typed = word.shown == word.raw;
         word.shown.pop();
         if word.shown.is_empty() {
@@ -208,10 +209,24 @@ impl Word {
         };
     }
 
+    fn drop_doubled_key(&mut self) {
+        let is_last_key_hidden =
+            self.raw.len() == self.shown.len() + 1 && self.raw.starts_with(&self.shown);
+        if self.form != Form::Automatic || !is_last_key_hidden {
+            return;
+        }
+        let is_doubled = telex::render(&self.raw)
+            .is_some_and(|rendering| is_english_doubled(&self.raw, &rendering));
+        if is_doubled {
+            self.raw.pop();
+        }
+    }
+
     fn swap(&mut self) -> Option<Edit> {
         if self.form == Form::Untracked {
             return None;
         }
+        self.drop_doubled_key();
         let vietnamese = telex::render_unchecked(&self.raw);
         if vietnamese == self.raw {
             return None;
@@ -231,6 +246,9 @@ fn text_while_typing(raw: &str) -> String {
     let Some(rendering) = telex::render(raw) else {
         return raw.to_string();
     };
+    if is_english_doubled(raw, &rendering) {
+        return raw[..raw.len() - 1].to_string();
+    }
     let is_past_cancel = rendering.keys_after_cancel.is_some_and(|count| count > 0);
     if !is_past_cancel {
         return rendering.text;
@@ -249,6 +267,9 @@ fn text_at_separator(raw: &str) -> String {
     let Some(rendering) = telex::render(raw) else {
         return raw.to_string();
     };
+    if is_english_doubled(raw, &rendering) {
+        return raw[..raw.len() - 1].to_string();
+    }
     let is_word = match rendering.keys_after_cancel {
         Some(0) if raw.ends_with(['w', 'W', 'x', 'X', 'j', 'J']) => true,
         Some(_) => is_collapsed_word(&rendering.text) || is_tone_cancelled(raw, &rendering),
@@ -259,6 +280,16 @@ fn text_at_separator(raw: &str) -> String {
     } else {
         raw.to_string()
     }
+}
+
+fn is_english_doubled(raw: &str, rendering: &Rendering) -> bool {
+    let is_just_cancelled = rendering.keys_after_cancel == Some(0);
+    if !is_just_cancelled || rendering.text.is_ascii() {
+        return false;
+    }
+    let word = raw[..raw.len() - 1].to_ascii_lowercase();
+    // `wss` is a name of its own, not `ws` with a doubled key.
+    word != "ws" && english::is_listed(&word)
 }
 
 fn is_tone_cancelled(raw: &str, rendering: &Rendering) -> bool {

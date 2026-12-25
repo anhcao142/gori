@@ -265,10 +265,7 @@ term
 terms
 terse
 test
-theme
 themes
-there
-these
 this
 thorn
 those
