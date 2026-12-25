@@ -443,7 +443,32 @@ fn a_doubled_last_key_keeps_the_english_word() {
         ("theree<", "ther"),
         ("theree<e ", "there "),
         ("theree <", "there"),
+        ("cos theree<e ", "có thể "),
+        ("cos theree <<<es ", "có thế "),
+        ("theree<<ef ", "thề "),
+        ("theree<<<<ieengs ", "tiếng "),
+        ("warranty ", "warranty "),
+        ("deferred ", "deferred "),
+        ("wss://example.com ", "wss://example.com "),
+        ("WSS ", "WSS "),
     ]);
+}
+
+#[test]
+fn swaps_a_word_kept_english_by_a_doubled_key() {
+    for (keys, english, vietnamese) in [
+        ("cos theree ", "có there ", "có thể "),
+        ("cos thesee ", "có these ", "có thế "),
+        ("theree", "there", "thể"),
+    ] {
+        let mut field = TextField::default();
+        field.type_keys(keys);
+        assert_eq!(field.text, english);
+        field.swap();
+        assert_eq!(field.text, vietnamese);
+        field.swap();
+        assert_eq!(field.text, english);
+    }
 }
 
 #[test]
