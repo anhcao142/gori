@@ -52,8 +52,6 @@ corn
 correct
 cors
 cost
-dad
-dads
 days
 ddl
 ddns
@@ -70,7 +68,6 @@ dense
 deref
 desc
 dest
-did
 didn
 dims
 dir
