@@ -231,6 +231,9 @@ fn text_while_typing(raw: &str) -> String {
     let Some(rendering) = telex::render(raw) else {
         return raw.to_string();
     };
+    if let Some(word) = english_before_cancel(raw, &rendering) {
+        return word.to_string();
+    }
     let is_past_cancel = rendering.keys_after_cancel.is_some_and(|count| count > 0);
     if !is_past_cancel {
         return rendering.text;
@@ -249,6 +252,9 @@ fn text_at_separator(raw: &str) -> String {
     let Some(rendering) = telex::render(raw) else {
         return raw.to_string();
     };
+    if let Some(word) = english_before_cancel(raw, &rendering) {
+        return word.to_string();
+    }
     let is_word = match rendering.keys_after_cancel {
         Some(0) if raw.ends_with(['w', 'W', 'x', 'X', 'j', 'J']) => true,
         Some(_) => is_collapsed_word(&rendering.text) || is_tone_cancelled(raw, &rendering),
@@ -259,6 +265,15 @@ fn text_at_separator(raw: &str) -> String {
     } else {
         raw.to_string()
     }
+}
+
+fn english_before_cancel<'a>(raw: &'a str, rendering: &Rendering) -> Option<&'a str> {
+    let is_just_cancelled = rendering.keys_after_cancel == Some(0);
+    if !is_just_cancelled || rendering.text.is_ascii() {
+        return None;
+    }
+    let word = &raw[..raw.len() - 1];
+    english::is_listed(&word.to_ascii_lowercase()).then_some(word)
 }
 
 fn is_tone_cancelled(raw: &str, rendering: &Rendering) -> bool {

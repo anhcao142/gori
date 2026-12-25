@@ -410,6 +410,43 @@ fn uses_the_previous_word_for_ambiguous_words() {
 }
 
 #[test]
+fn prefers_vietnamese_for_theme_there_and_these() {
+    assert_typed(&[
+        ("theme ", "thêm "),
+        ("baams theme, ", "bấm thêm, "),
+        ("app theme ", "app thêm "),
+        ("dark theme ", "dark theme "),
+        ("The theme ", "The theme "),
+        ("cos there ", "có thể "),
+        ("nhuw these, ", "như thế, "),
+        ("anh there ", "anh thể "),
+        ("there is ", "there is "),
+        ("These are ", "These are "),
+        ("xong. There ", "xong. There "),
+        ("xong\nthese ", "xong\nthese "),
+        ("is there ", "is there "),
+        ("all these ", "all these "),
+        ("themes ", "themes "),
+    ]);
+}
+
+#[test]
+fn a_doubled_last_key_keeps_the_english_word() {
+    assert_typed(&[
+        ("themee", "theme"),
+        ("baams themee ", "bấm theme "),
+        ("cos theree", "có there"),
+        ("cos theree ", "có there "),
+        ("nhuw thesee, ", "như these, "),
+        ("THEREE ", "THERE "),
+        ("carss ", "cars "),
+        ("theree<", "ther"),
+        ("theree<e ", "there "),
+        ("theree <", "there"),
+    ]);
+}
+
+#[test]
 fn cancels_a_modifier_pressed_twice() {
     assert_typed(&[
         ("tesst ", "test "),

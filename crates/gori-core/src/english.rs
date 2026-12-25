@@ -1,6 +1,7 @@
 const ENGLISH: &str = include_str!("../data/english.txt");
 const AFTER_ENGLISH: &str = include_str!("../data/after_english.txt");
 const DOUBLED: &str = include_str!("../data/doubled.txt");
+const ENGLISH_AT_SENTENCE_START: [&str; 2] = ["there", "these"];
 
 /// Reports whether a lowercase word should stay English instead of converting to Vietnamese,
 /// using the previous word and `is_after_english` for words that could be either language.
@@ -11,6 +12,9 @@ pub fn is_english(word: &str, previous_word: &str, is_after_english: bool) -> bo
     let Some(previous_words) = words_before(word) else {
         return false;
     };
+    if previous_word.is_empty() && ENGLISH_AT_SENTENCE_START.contains(&word) {
+        return true;
+    }
     if previous_words.is_empty() {
         return is_after_english;
     }
