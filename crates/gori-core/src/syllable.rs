@@ -174,6 +174,7 @@ fn fits(initial: &str, rhyme: &str) -> bool {
         "gh" | "ngh" => is_before_i || is_before_e,
         "g" => !is_before_e && (!is_before_i || matches!(rhyme, "i" | "in")),
         "ng" => !is_before_e && !is_before_i,
+        "k" => !rhyme.starts_with('ư'),
         _ => true,
     }
 }

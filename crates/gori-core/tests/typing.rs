@@ -290,6 +290,19 @@ fn shows_impossible_vietnamese_as_typed_at_once() {
 }
 
 #[test]
+fn never_puts_a_horned_u_after_k() {
+    assert_typed(&[
+        ("kw", "kw"),
+        ("kwi", "kwi"),
+        ("kwif", "kwif"),
+        ("Kwiff", "Kwiff"),
+        ("kuw", "kuw"),
+        ("kw kwiff ", "kw kwiff "),
+        ("ko kas kow cw khw ", "ko ká kơ cư khư "),
+    ]);
+}
+
+#[test]
 fn keeps_english_words() {
     for text in [
         "his ",
