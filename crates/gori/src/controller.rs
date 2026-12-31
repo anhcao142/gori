@@ -207,7 +207,6 @@ impl Controller {
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.attach_menu();
-        this.fix_width();
         this
     }
 
@@ -279,14 +278,6 @@ impl Controller {
         menu.addItem(&quit_item);
         menu.setDelegate(Some(ProtocolObject::from_ref(self)));
         ivars.status_item.setMenu(Some(&menu));
-    }
-
-    fn fix_width(&self) {
-        let status_item = &self.ivars().status_item;
-        if let Some(button) = status_item.button(self.mtm()) {
-            button.setAttributedTitle(&status_text(ns_string!("V")));
-            status_item.setLength(button.frame().size.width);
-        }
     }
 
     fn follow_system(&self) {
