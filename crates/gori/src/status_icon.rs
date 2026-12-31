@@ -21,6 +21,8 @@ pub enum Icon {
 }
 
 impl Icon {
+    /// Returns the icon's accessibility description and the text to show when there is no image.
+    /// During a switch, the text follows the shape of the letter.
     pub fn text(self) -> &'static str {
         match self {
             Self::Warning => "!",
@@ -81,8 +83,8 @@ impl StatusIcon {
         !is_tap_on
     }
 
-    /// Returns the icon to show now. A warning takes priority over every animation,
-    /// and the letter always follows the current typing mode.
+    /// Returns the icon to show now. A warning takes priority over everything else.
+    /// The mode letter can change shape while the update bar moves below it.
     pub fn icon(&self, has_warning: bool, is_vietnamese: bool, now: Instant) -> Icon {
         if has_warning {
             return Icon::Warning;
@@ -118,6 +120,7 @@ impl StatusIcon {
 
     /// Returns how long to wait before drawing the next frame.
     /// `None` means the icon stays still until something changes.
+    /// Use the same time you used to get the icon.
     pub fn time_to_next_frame(&self, icon: Icon, now: Instant) -> Option<Duration> {
         match icon {
             Icon::Updated => Some(self.updated_ends_at.saturating_duration_since(now)),

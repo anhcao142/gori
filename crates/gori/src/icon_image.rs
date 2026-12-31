@@ -21,7 +21,7 @@ const PIXELS_PER_POINT: f64 = 2.0;
 type Stroke = [NSPoint; 2];
 
 const LETTER_WIDTH: f64 = 2.0;
-// The strokes with no length in V lie on its left side, where they do not show.
+// E has two more strokes than V. They start on V's left side so they grow from the letter.
 const VIETNAMESE: [Stroke; 4] = [
     stroke(3.25, 16.5, 8.0, 6.0),
     stroke(8.0, 6.0, 12.75, 16.5),
@@ -65,8 +65,9 @@ pub fn status_text(title: &NSString) -> Retained<NSAttributedString> {
     unsafe { NSAttributedString::new_with_attributes(title, &attributes) }
 }
 
-/// Draws the mode letter, with a sliding bar below it when there is a bar position.
+/// Draws the mode letter with an optional sliding bar below it.
 /// An English share of zero shows V, and a share of one shows E.
+/// Returns `None` if the image cannot be drawn.
 pub fn letter(english_share: f64, bar_position: Option<f64>) -> Option<Retained<NSImage>> {
     template_image(|| {
         draw_strokes(&letter_strokes(english_share), LETTER_WIDTH, 1.0);
@@ -78,6 +79,7 @@ pub fn letter(english_share: f64, bar_position: Option<f64>) -> Option<Retained<
 }
 
 /// Draws the check mark that shows Gori has restarted after an update.
+/// Returns `None` if the image cannot be drawn.
 pub fn check_mark() -> Option<Retained<NSImage>> {
     template_image(|| draw_strokes(&CHECK_MARK, LETTER_WIDTH, 1.0))
 }
