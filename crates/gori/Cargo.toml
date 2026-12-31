@@ -35,7 +35,6 @@ features = [
     "NSStatusBar",
     "NSStatusBarButton",
     "NSStatusItem",
-    "NSStringDrawing",
     "NSView",
     "NSWorkspace",
 ]

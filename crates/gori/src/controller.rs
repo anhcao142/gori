@@ -446,17 +446,19 @@ impl Controller {
             return;
         };
         let image = match icon {
-            Icon::Title(title) => {
-                button.setAttributedTitle(&status_text(&NSString::from_str(title)));
-                None
-            }
-            Icon::Switching { english_share } => icon_image::switching(english_share),
-            Icon::Loading { frame } => icon_image::loading(frame),
+            Icon::Warning => None,
+            Icon::Letter {
+                english_share,
+                bar_position,
+            } => icon_image::letter(english_share, bar_position),
             Icon::Updated => icon_image::check_mark(),
         };
-        let position = if image.is_some() {
+        let text = NSString::from_str(icon.text());
+        let position = if let Some(image) = &image {
+            image.setAccessibilityDescription(Some(&text));
             NSCellImagePosition::ImageOnly
         } else {
+            button.setAttributedTitle(&status_text(&text));
             NSCellImagePosition::NoImage
         };
         button.setImage(image.as_deref());
