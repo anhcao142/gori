@@ -543,6 +543,24 @@ fn a_repeated_tone_key_cancels_the_tone_for_the_rest_of_the_word() {
 }
 
 #[test]
+fn a_third_tone_key_adds_the_second_letter_of_an_english_word() {
+    assert_typed(&[
+        ("boss", "bos"),
+        ("boss ", "boss "),
+        ("bosss", "boss"),
+        ("bosss ", "boss "),
+        ("Bosss, ", "Boss, "),
+        ("BOSSS ", "BOSS "),
+        ("bossses ", "bosses "),
+        ("passs ", "pass "),
+        ("misss ", "miss "),
+        ("errr ", "err "),
+        ("offf ", "off "),
+        ("bosss<s ", "boss "),
+    ]);
+}
+
+#[test]
 fn a_corrected_typo_keeps_both_letters_of_an_english_word() {
     assert_typed(&[
         ("coffea<e ", "coffee "),
