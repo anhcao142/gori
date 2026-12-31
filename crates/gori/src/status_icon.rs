@@ -48,6 +48,7 @@ impl StatusIcon {
     pub fn stage_changed(&mut self, stage: Stage, now: Instant) {
         self.stage = stage;
         self.stage_started_at = now;
+        self.updated_ends_at = now;
     }
 
     pub fn icon(&self, is_tap_on: bool, is_vietnamese: bool, now: Instant) -> Icon {
@@ -239,7 +240,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_check_replaces_the_updated_sign() {
+    fn a_new_check_ends_the_updated_sign() {
         let start = Instant::now();
         let mut status_icon = StatusIcon::new(true, start);
         status_icon.stage_changed(Stage::Checking, start);
@@ -247,5 +248,9 @@ mod tests {
         let icon = status_icon.icon(true, true, start);
 
         assert_eq!(icon, Icon::Loading { frame: 0 });
+        for stage in [Stage::DialogOpen, Stage::Idle] {
+            status_icon.stage_changed(stage, start + HALF_SWITCH);
+            assert_still(&status_icon, true, start + HALF_SWITCH, "V");
+        }
     }
 }
