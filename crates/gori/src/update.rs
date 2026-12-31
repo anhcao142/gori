@@ -1,4 +1,4 @@
-use std::ffi::{c_char, c_int, c_uint, CString, OsStr};
+use std::ffi::{c_char, c_int, c_uint, CString, OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -16,14 +16,33 @@ const RELEASE_URL: &str = "https://github.com/anhcao142/gori/releases/latest/dow
 const MAX_DOWNLOAD_SECONDS: &str = "60";
 const MAX_DOWNLOAD_BYTES: &str = "52428800";
 const SIGNATURE_REQUIREMENT: &str = r#"identifier "io.github.anhcao142.gori" and certificate leaf = H"513C9E1A6DFAE26A6740BBE98CDF8E906F353CE9""#;
-const REOPEN_SCRIPT: &str =
-    r#"while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open "$2""#;
+const REOPEN_SCRIPT: &str = r#"while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open "$2" --args "$3""#;
+const UPDATED_ARGUMENT: &str = "--updated";
 
 const RENAME_SWAP: c_uint = 2;
 
 extern "C" {
     fn _exit(status: c_int) -> !;
     fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Idle,
+    Checking,
+    DialogOpen,
+    Installing,
+}
+
+impl Stage {
+    pub fn menu_title(self) -> &'static str {
+        match self {
+            Self::Idle => "Check for Updates…",
+            Self::Checking => "Checking for Updates…",
+            Self::DialogOpen => "Update Dialog Is Open",
+            Self::Installing => "Installing Update…",
+        }
+    }
 }
 
 struct Update {
@@ -59,11 +78,16 @@ impl Drop for TemporaryDirectory {
 
 /// Checks for a newer release, installs it if the user agrees, and restarts Gori. Runs the
 /// download and system alerts synchronously on the calling thread.
-pub fn run_with_alerts() {
-    if let Err(reason) = check_and_install() {
+pub fn run_with_alerts(show_stage: &dyn Fn(Stage)) {
+    if let Err(reason) = check_and_install(show_stage) {
         log::write(&format!("update failed: {reason}"));
+        show_stage(Stage::DialogOpen);
         alert::show("Could not update Gori", &reason);
     }
+}
+
+pub fn has_updated_argument(mut arguments: impl Iterator<Item = OsString>) -> bool {
+    arguments.any(|argument| argument == UPDATED_ARGUMENT)
 }
 
 /// Returns the path to the running app bundle.
@@ -71,14 +95,16 @@ pub fn bundle_path() -> PathBuf {
     NSBundle::mainBundle().bundlePath().to_string().into()
 }
 
-fn check_and_install() -> Result<(), String> {
+fn check_and_install(show_stage: &dyn Fn(Stage)) -> Result<(), String> {
     log::write("update check started");
     let current_version = format!("You have version {CURRENT_VERSION}.");
     let Some(update) = find_update()? else {
+        show_stage(Stage::DialogOpen);
         alert::show("Gori is up to date", &current_version);
         return Ok(());
     };
     let title = format!("Gori {} is available", update.version);
+    show_stage(Stage::DialogOpen);
     if !alert::ask(
         &title,
         &current_version,
@@ -87,17 +113,19 @@ fn check_and_install() -> Result<(), String> {
     ) {
         return Ok(());
     }
+    show_stage(Stage::Installing);
     let bundle = bundle_path();
     install_app(&update.directory.app(), &bundle)?;
     log::write(&format!("update installed: {}", update.version));
     drop(update);
-    restart(&bundle);
+    restart(&bundle, show_stage);
     Ok(())
 }
 
-fn restart(bundle: &Path) {
+fn restart(bundle: &Path, show_stage: &dyn Fn(Stage)) {
     if let Err(error) = reopen_after_exit(bundle) {
         log::write(&format!("restart failed: {error}"));
+        show_stage(Stage::DialogOpen);
         alert::show(
             "Could not restart Gori",
             "The update is installed. Please quit Gori and open it again.",
@@ -114,6 +142,7 @@ fn reopen_after_exit(bundle: &Path) -> io::Result<()> {
         .args(["-c", REOPEN_SCRIPT, "sh"])
         .arg(std::process::id().to_string())
         .arg(bundle)
+        .arg(UPDATED_ARGUMENT)
         .process_group(0)
         .spawn()?;
     Ok(())
@@ -310,6 +339,18 @@ mod tests {
     fn a_version_that_is_not_three_numbers_is_an_error() {
         for text in ["", "1", "0.1", "0.1.0.0", "0.1.x", "v0.1.0", "0.1.-1"] {
             assert!(is_newer(text, "0.1.0").is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_the_restart_after_an_update_has_the_updated_argument() {
+        for (arguments, expected) in [
+            (vec!["gori"], false),
+            (vec!["gori", "updated"], false),
+            (vec!["gori", "--updated"], true),
+        ] {
+            let result = has_updated_argument(arguments.iter().map(OsString::from));
+            assert_eq!(result, expected, "{arguments:?}");
         }
     }
 

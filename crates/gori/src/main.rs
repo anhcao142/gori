@@ -1,5 +1,6 @@
 mod alert;
 mod controller;
+mod icon_image;
 mod key;
 mod log;
 mod login_item;
@@ -7,6 +8,7 @@ mod mode_switch;
 mod option_tap;
 mod output;
 mod secure_input;
+mod status_icon;
 mod switch_sound;
 mod tap;
 mod update;

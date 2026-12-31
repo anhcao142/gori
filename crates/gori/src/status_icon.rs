@@ -1,0 +1,251 @@
+use std::time::{Duration, Instant};
+
+use crate::update::Stage;
+
+pub const LOADING_FRAME_COUNT: usize = 8;
+
+const SWITCH_TIME: Duration = Duration::from_millis(200);
+const SWITCH_FRAME_TIME: Duration = Duration::from_millis(16);
+const LOADING_FRAME_TIME: Duration = Duration::from_millis(100);
+const UPDATED_TIME: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Icon {
+    Title(&'static str),
+    Switching { english_share: f64 },
+    Loading { frame: usize },
+    Updated,
+}
+
+pub struct StatusIcon {
+    switch_ends_at: Instant,
+    updated_ends_at: Instant,
+    stage: Stage,
+    stage_started_at: Instant,
+}
+
+impl StatusIcon {
+    pub fn new(is_updated: bool, now: Instant) -> Self {
+        let updated_time = if is_updated {
+            UPDATED_TIME
+        } else {
+            Duration::ZERO
+        };
+        Self {
+            switch_ends_at: now,
+            updated_ends_at: now + updated_time,
+            stage: Stage::Idle,
+            stage_started_at: now,
+        }
+    }
+
+    pub fn mode_switched(&mut self, now: Instant) {
+        // A switch in the middle of another one turns back from where the letters are.
+        let time_left = self.switch_ends_at.saturating_duration_since(now);
+        self.switch_ends_at = now + SWITCH_TIME - time_left;
+    }
+
+    pub fn stage_changed(&mut self, stage: Stage, now: Instant) {
+        self.stage = stage;
+        self.stage_started_at = now;
+    }
+
+    pub fn icon(&self, is_tap_on: bool, is_vietnamese: bool, now: Instant) -> Icon {
+        if !is_tap_on {
+            return Icon::Title("!");
+        }
+        if matches!(self.stage, Stage::Checking | Stage::Installing) {
+            let elapsed = now.saturating_duration_since(self.stage_started_at);
+            let frame_count = elapsed.as_millis() / LOADING_FRAME_TIME.as_millis();
+            return Icon::Loading {
+                frame: frame_count as usize % LOADING_FRAME_COUNT,
+            };
+        }
+        if now < self.updated_ends_at {
+            return Icon::Updated;
+        }
+        if now < self.switch_ends_at {
+            let old_letter_share = (self.switch_ends_at - now).div_duration_f64(SWITCH_TIME);
+            let english_share = if is_vietnamese {
+                old_letter_share
+            } else {
+                1.0 - old_letter_share
+            };
+            return Icon::Switching { english_share };
+        }
+        Icon::Title(if is_vietnamese { "V" } else { "E" })
+    }
+
+    pub fn time_to_next_frame(&self, icon: Icon, now: Instant) -> Option<Duration> {
+        match icon {
+            Icon::Title(_) => None,
+            Icon::Switching { .. } => Some(SWITCH_FRAME_TIME),
+            Icon::Loading { .. } => Some(LOADING_FRAME_TIME),
+            Icon::Updated => Some(self.updated_ends_at.saturating_duration_since(now)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HALF_SWITCH: Duration = Duration::from_millis(100);
+    const QUARTER_SWITCH: Duration = Duration::from_millis(50);
+
+    fn assert_still(status_icon: &StatusIcon, is_vietnamese: bool, now: Instant, title: &str) {
+        let icon = status_icon.icon(true, is_vietnamese, now);
+        assert!(
+            matches!(icon, Icon::Title(text) if text == title),
+            "{icon:?}"
+        );
+        assert_eq!(status_icon.time_to_next_frame(icon, now), None);
+    }
+
+    fn english_share(status_icon: &StatusIcon, is_vietnamese: bool, now: Instant) -> f64 {
+        match status_icon.icon(true, is_vietnamese, now) {
+            Icon::Switching { english_share } => english_share,
+            icon => panic!("{icon:?} is not a switch"),
+        }
+    }
+
+    #[test]
+    fn a_normal_launch_shows_the_letter_with_no_timer() {
+        let start = Instant::now();
+        let status_icon = StatusIcon::new(false, start);
+
+        assert_still(&status_icon, true, start, "V");
+        assert_still(&status_icon, false, start, "E");
+    }
+
+    #[test]
+    fn a_warning_wins_over_every_animation_with_no_timer() {
+        let start = Instant::now();
+        for stage in [
+            Stage::Idle,
+            Stage::Checking,
+            Stage::DialogOpen,
+            Stage::Installing,
+        ] {
+            for is_vietnamese in [true, false] {
+                let mut status_icon = StatusIcon::new(true, start);
+                status_icon.stage_changed(stage, start);
+                status_icon.mode_switched(start);
+                let now = start + HALF_SWITCH;
+
+                let icon = status_icon.icon(false, is_vietnamese, now);
+
+                assert_eq!(icon, Icon::Title("!"), "{stage:?}");
+                assert_eq!(status_icon.time_to_next_frame(icon, now), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_switch_moves_to_the_new_letter_and_stops() {
+        let start = Instant::now();
+        for (is_vietnamese, shares, title) in [
+            (false, [0.0, 0.25, 0.5], "E"),
+            (true, [1.0, 0.75, 0.5], "V"),
+        ] {
+            let mut status_icon = StatusIcon::new(false, start);
+            status_icon.mode_switched(start);
+
+            for (now, share) in [start, start + QUARTER_SWITCH, start + HALF_SWITCH]
+                .into_iter()
+                .zip(shares)
+            {
+                assert_eq!(english_share(&status_icon, is_vietnamese, now), share);
+                let icon = status_icon.icon(true, is_vietnamese, now);
+                assert_eq!(
+                    status_icon.time_to_next_frame(icon, now),
+                    Some(SWITCH_FRAME_TIME)
+                );
+            }
+            assert_still(&status_icon, is_vietnamese, start + SWITCH_TIME, title);
+        }
+    }
+
+    #[test]
+    fn a_second_switch_turns_back_from_where_the_letters_are() {
+        let start = Instant::now();
+        let mut status_icon = StatusIcon::new(false, start);
+        status_icon.mode_switched(start);
+        let second_switch = start + QUARTER_SWITCH;
+        assert_eq!(english_share(&status_icon, false, second_switch), 0.25);
+
+        status_icon.mode_switched(second_switch);
+
+        assert_eq!(english_share(&status_icon, true, second_switch), 0.25);
+        assert_still(&status_icon, true, second_switch + QUARTER_SWITCH, "V");
+    }
+
+    #[test]
+    fn loading_runs_while_gori_checks_and_installs() {
+        let start = Instant::now();
+        for stage in [Stage::Checking, Stage::Installing] {
+            let mut status_icon = StatusIcon::new(false, start);
+            status_icon.stage_changed(stage, start);
+
+            for (milliseconds, frame) in [(0, 0), (99, 0), (100, 1), (750, 7), (800, 0)] {
+                let now = start + Duration::from_millis(milliseconds);
+                let icon = status_icon.icon(true, true, now);
+                assert_eq!(icon, Icon::Loading { frame }, "{milliseconds} ms");
+                assert_eq!(
+                    status_icon.time_to_next_frame(icon, now),
+                    Some(LOADING_FRAME_TIME)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_current_letter_returns_when_loading_ends() {
+        let start = Instant::now();
+        for stage in [Stage::DialogOpen, Stage::Idle] {
+            let mut status_icon = StatusIcon::new(false, start);
+            status_icon.stage_changed(Stage::Checking, start);
+            status_icon.mode_switched(start);
+            let now = start + SWITCH_TIME;
+
+            status_icon.stage_changed(stage, now);
+
+            assert_still(&status_icon, false, now, "E");
+        }
+    }
+
+    #[test]
+    fn a_switch_animates_while_a_dialog_is_open() {
+        let start = Instant::now();
+        let mut status_icon = StatusIcon::new(false, start);
+        status_icon.stage_changed(Stage::DialogOpen, start);
+        status_icon.mode_switched(start);
+
+        assert_eq!(english_share(&status_icon, false, start + HALF_SWITCH), 0.5);
+    }
+
+    #[test]
+    fn the_updated_sign_shows_once_after_an_update() {
+        let start = Instant::now();
+        let status_icon = StatusIcon::new(true, start);
+        let now = start + Duration::from_millis(500);
+
+        let icon = status_icon.icon(true, true, now);
+
+        assert_eq!(icon, Icon::Updated);
+        let time_left = status_icon.time_to_next_frame(icon, now).unwrap();
+        assert_eq!(now + time_left, start + UPDATED_TIME);
+        assert_still(&status_icon, true, start + UPDATED_TIME, "V");
+    }
+
+    #[test]
+    fn a_new_check_replaces_the_updated_sign() {
+        let start = Instant::now();
+        let mut status_icon = StatusIcon::new(true, start);
+        status_icon.stage_changed(Stage::Checking, start);
+
+        let icon = status_icon.icon(true, true, start);
+
+        assert_eq!(icon, Icon::Loading { frame: 0 });
+    }
+}
