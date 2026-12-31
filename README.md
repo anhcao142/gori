@@ -13,7 +13,7 @@ Accessibility permission. The menu can also start Gori at login.
 | Command+Shift, pressed and released together | Switches between Vietnamese and English |
 | Option alone, or Option+Z | Swaps the last word between Vietnamese and the keys you typed |
 
-A short sound plays after each switch.
+A short sound plays after each switch, and the menu bar letter rolls over to the new one.
 
 Command+Shift does nothing while a password field or another app has secure input on. Use the menu
 instead. Both Option shortcuts work in Vietnamese mode only. Press and release Option quickly, with no other
@@ -49,9 +49,10 @@ type.
 ## Updates
 
 Choose **Check for Updates…** in the menu. Gori downloads the latest release from GitHub, checks that it
-is signed with the Gori certificate, and asks before it replaces itself and restarts. It never goes
-online unless you choose this item. The log above also gets a line for each check, each update and the
-reason when one fails.
+is signed with the Gori certificate, and asks before it replaces itself and restarts. The menu bar icon
+spins while Gori checks, installs and restarts, then shows a check mark for two seconds. Vietnamese
+typing is off during the restart, which can take a few seconds. Gori never goes online unless you choose
+this item. The log above also gets a line for each check, each update and the reason when one fails.
 
 Releases are built for Apple silicon. They are signed with the same certificate, so macOS keeps the
 Accessibility permission after an update. An app that you built without the certificate may lose it

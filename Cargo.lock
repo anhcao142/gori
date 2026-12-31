@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "gori"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "gori-core",
  "objc2",
@@ -34,7 +34,7 @@ dependencies = [
 
 [[package]]
 name = "gori-core"
-version = "0.1.9"
+version = "0.1.10"
 
 [[package]]
 name = "objc2"

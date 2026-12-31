@@ -1,11 +1,14 @@
-use std::ffi::{c_char, c_int, c_uint, CString, OsStr};
+use std::ffi::{c_char, c_int, c_uint, CString, OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
 
+use objc2_app_kit::NSRunningApplication;
 use objc2_foundation::NSBundle;
 
 use crate::{alert, log};
@@ -16,14 +19,39 @@ const RELEASE_URL: &str = "https://github.com/anhcao142/gori/releases/latest/dow
 const MAX_DOWNLOAD_SECONDS: &str = "60";
 const MAX_DOWNLOAD_BYTES: &str = "52428800";
 const SIGNATURE_REQUIREMENT: &str = r#"identifier "io.github.anhcao142.gori" and certificate leaf = H"513C9E1A6DFAE26A6740BBE98CDF8E906F353CE9""#;
-const REOPEN_SCRIPT: &str =
-    r#"while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open "$2""#;
+const UPDATED_ARGUMENT: &str = "--updated";
+// A late launch after a manual retry can leave two copies running. Quit one to stop double edits.
+const START_LIMIT: Duration = Duration::from_secs(20);
+const START_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
 const RENAME_SWAP: c_uint = 2;
 
 extern "C" {
     fn _exit(status: c_int) -> !;
     fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
+}
+
+/// The current stage of an update, used to show progress in the menu and its icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Idle,
+    Checking,
+    DialogOpen,
+    Installing,
+    Restarting,
+}
+
+impl Stage {
+    /// Returns the text for the update menu item at this stage.
+    pub fn menu_title(self) -> &'static str {
+        match self {
+            Self::Idle => "Check for Updates…",
+            Self::Checking => "Checking for Updates…",
+            Self::DialogOpen => "Update Dialog Is Open",
+            Self::Installing => "Installing Update…",
+            Self::Restarting => "Restarting Gori…",
+        }
+    }
 }
 
 struct Update {
@@ -57,13 +85,20 @@ impl Drop for TemporaryDirectory {
     }
 }
 
-/// Checks for a newer release, installs it if the user agrees, and restarts Gori. Runs the
-/// download and system alerts synchronously on the calling thread.
-pub fn run_with_alerts() {
-    if let Err(reason) = check_and_install() {
+/// Checks for an update and asks before installing it. Run this on the update thread
+/// because the download and alerts block. When the restart begins, `show_stage` must
+/// stop the old tap before returning. This process exits even if the new app fails to start.
+pub fn run_with_alerts(show_stage: &dyn Fn(Stage)) {
+    if let Err(reason) = check_and_install(show_stage) {
         log::write(&format!("update failed: {reason}"));
+        show_stage(Stage::DialogOpen);
         alert::show("Could not update Gori", &reason);
     }
+}
+
+/// Returns whether Gori was launched with the argument used for an update restart.
+pub fn has_updated_argument(mut arguments: impl Iterator<Item = OsString>) -> bool {
+    arguments.any(|argument| argument == UPDATED_ARGUMENT)
 }
 
 /// Returns the path to the running app bundle.
@@ -71,14 +106,16 @@ pub fn bundle_path() -> PathBuf {
     NSBundle::mainBundle().bundlePath().to_string().into()
 }
 
-fn check_and_install() -> Result<(), String> {
+fn check_and_install(show_stage: &dyn Fn(Stage)) -> Result<(), String> {
     log::write("update check started");
     let current_version = format!("You have version {CURRENT_VERSION}.");
     let Some(update) = find_update()? else {
+        show_stage(Stage::DialogOpen);
         alert::show("Gori is up to date", &current_version);
         return Ok(());
     };
     let title = format!("Gori {} is available", update.version);
+    show_stage(Stage::DialogOpen);
     if !alert::ask(
         &title,
         &current_version,
@@ -87,36 +124,72 @@ fn check_and_install() -> Result<(), String> {
     ) {
         return Ok(());
     }
+    show_stage(Stage::Installing);
     let bundle = bundle_path();
     install_app(&update.directory.app(), &bundle)?;
     log::write(&format!("update installed: {}", update.version));
     drop(update);
-    restart(&bundle);
-    Ok(())
+    restart(&bundle, show_stage)
 }
 
-fn restart(bundle: &Path) {
-    if let Err(error) = reopen_after_exit(bundle) {
-        log::write(&format!("restart failed: {error}"));
+fn restart(bundle: &Path, show_stage: &dyn Fn(Stage)) -> ! {
+    show_stage(Stage::Restarting);
+    if let Err(reason) = start_new_app(bundle, START_LIMIT) {
+        log::write(&format!("restart failed: {reason}"));
         alert::show(
             "Could not restart Gori",
-            "The update is installed. Please quit Gori and open it again.",
+            "The update is installed. Please open Gori again.",
         );
-        return;
     }
     // This runs outside the main thread, where `exit` could clean up what AppKit still uses.
     unsafe { _exit(0) };
 }
 
-fn reopen_after_exit(bundle: &Path) -> io::Result<()> {
+fn start_new_app(bundle: &Path, limit: Duration) -> Result<(), String> {
+    let bundle_id = NSBundle::mainBundle()
+        .bundleIdentifier()
+        .ok_or("this app has no bundle identifier")?;
+    let running_apps =
+        || NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle_id).to_vec();
+    let old_apps = running_apps();
     // When an app exits, launchd can also end the processes left in its process group.
-    Command::new("/bin/sh")
-        .args(["-c", REOPEN_SCRIPT, "sh"])
-        .arg(std::process::id().to_string())
+    Command::new("/usr/bin/open")
+        .arg("-n")
         .arg(bundle)
+        .args(["--args", UPDATED_ARGUMENT])
         .process_group(0)
-        .spawn()?;
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let has_started = wait_until(limit, || {
+        has_new_app(&old_apps, &running_apps(), |app| app.isFinishedLaunching())
+    });
+    if !has_started {
+        return Err("the new version did not start in time".to_string());
+    }
     Ok(())
+}
+
+fn has_new_app<App: PartialEq>(
+    old_apps: &[App],
+    apps: &[App],
+    is_ready: impl Fn(&App) -> bool,
+) -> bool {
+    apps.iter()
+        .any(|app| !old_apps.contains(app) && is_ready(app))
+}
+
+fn wait_until(limit: Duration, mut condition: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    loop {
+        let is_last_check = start.elapsed() >= limit;
+        if condition() {
+            return true;
+        }
+        if is_last_check {
+            return false;
+        }
+        thread::sleep(START_CHECK_INTERVAL);
+    }
 }
 
 fn find_update() -> Result<Option<Update>, String> {
@@ -310,6 +383,61 @@ mod tests {
     fn a_version_that_is_not_three_numbers_is_an_error() {
         for text in ["", "1", "0.1", "0.1.0.0", "0.1.x", "v0.1.0", "0.1.-1"] {
             assert!(is_newer(text, "0.1.0").is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_the_restart_after_an_update_has_the_updated_argument() {
+        for (arguments, expected) in [
+            (vec!["gori"], false),
+            (vec!["gori", "updated"], false),
+            (vec!["gori", "--updated"], true),
+        ] {
+            let result = has_updated_argument(arguments.iter().map(OsString::from));
+            assert_eq!(result, expected, "{arguments:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_new_app_that_finished_launching_ends_the_wait() {
+        let old_apps = [1, 2];
+        for (apps, ready_apps, expected) in [
+            (vec![], vec![], false),
+            (vec![1, 2], vec![1, 2], false),
+            (vec![1, 2, 3], vec![1, 2], false),
+            (vec![1, 2, 3], vec![1, 2, 3], true),
+            (vec![3], vec![3], true),
+        ] {
+            let result = has_new_app(&old_apps, &apps, |app| ready_apps.contains(app));
+            assert_eq!(result, expected, "{apps:?}, ready {ready_apps:?}");
+        }
+    }
+
+    #[test]
+    fn the_wait_ends_when_the_condition_holds_or_the_time_is_up() {
+        let mut check_count = 0;
+        let is_third_check = || {
+            check_count += 1;
+            check_count == 3
+        };
+        assert!(wait_until(Duration::from_secs(60), is_third_check));
+        assert_eq!(check_count, 3);
+
+        assert!(!wait_until(Duration::ZERO, || false));
+    }
+
+    #[test]
+    fn a_launch_around_the_last_check_before_the_limit_counts() {
+        let limit = START_CHECK_INTERVAL * 3 / 2;
+        for launch_time in [
+            START_CHECK_INTERVAL * 9 / 10,
+            START_CHECK_INTERVAL * 11 / 10,
+        ] {
+            let start = Instant::now();
+            assert!(
+                wait_until(limit, || start.elapsed() >= launch_time),
+                "{launch_time:?}"
+            );
         }
     }
 
