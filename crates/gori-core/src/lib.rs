@@ -300,14 +300,20 @@ fn is_tone_cancelled(raw: &str, rendering: &Rendering) -> bool {
     let Some(later_key_count) = rendering.keys_after_cancel else {
         return false;
     };
-    let [.., first, second] = raw.as_bytes()[..raw.len() - later_key_count] else {
+    let (keys, later_keys) = raw.as_bytes().split_at(raw.len() - later_key_count);
+    let [.., first, second] = *keys else {
         return false;
     };
+    let is_pressed_again = later_keys
+        .first()
+        .is_some_and(|key| key.eq_ignore_ascii_case(&second));
+    let is_double_letter_wanted =
+        !is_pressed_again && english::has_doubled_letter(&raw.to_ascii_lowercase());
     let is_new_camel_case_word = first.is_ascii_lowercase() && second.is_ascii_uppercase();
     syllable::is_tone_key(char::from(second.to_ascii_lowercase()))
         && rendering.text.is_ascii()
         && !is_new_camel_case_word
-        && !english::has_doubled_letter(&raw.to_ascii_lowercase())
+        && !is_double_letter_wanted
 }
 
 fn is_collapse_wanted(collapsed: &str) -> bool {

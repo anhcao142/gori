@@ -33,6 +33,7 @@ Gori checks each word against Vietnamese spelling and a list of common English w
 | `themee` | theme | The second `e` removes the mark, so the word stays English |
 | `gorri` | gori | The second `r` removes the mark that the first one added |
 | `current` | current | English words with a double letter keep both letters |
+| `bosss` | boss | The third `s` adds the second letter, for when you see `bos` and want `boss` |
 
 A word on the English list may look Vietnamese while you type it. It changes back when you press space,
 type punctuation, or leave the word with a click, an arrow key or a shortcut. If Gori picks the wrong
