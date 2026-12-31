@@ -51,6 +51,13 @@ impl StatusIcon {
         self.updated_ends_at = now;
     }
 
+    pub fn has_warning(&self, is_tap_on: bool, is_permitted: impl FnOnce() -> bool) -> bool {
+        if self.stage == Stage::Restarting {
+            return !is_permitted();
+        }
+        !is_tap_on
+    }
+
     pub fn icon(&self, has_warning: bool, is_vietnamese: bool, now: Instant) -> Icon {
         if has_warning {
             return Icon::Title("!");
@@ -144,6 +151,23 @@ mod tests {
                 assert_eq!(status_icon.time_to_next_frame(icon, now), None);
             }
         }
+    }
+
+    #[test]
+    fn a_missing_tap_is_a_warning_except_during_the_restart() {
+        let start = Instant::now();
+        let mut status_icon = StatusIcon::new(false, start);
+        for (stage, is_permitted, expected) in [
+            (Stage::Installing, true, true),
+            (Stage::Restarting, true, false),
+            (Stage::Restarting, false, true),
+            (Stage::Idle, true, true),
+        ] {
+            status_icon.stage_changed(stage, start);
+            let result = status_icon.has_warning(false, || is_permitted);
+            assert_eq!(result, expected, "{stage:?}, permitted {is_permitted}");
+        }
+        assert!(!status_icon.has_warning(true, || true));
     }
 
     #[test]

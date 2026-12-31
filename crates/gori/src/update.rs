@@ -20,7 +20,7 @@ const MAX_DOWNLOAD_SECONDS: &str = "60";
 const MAX_DOWNLOAD_BYTES: &str = "52428800";
 const SIGNATURE_REQUIREMENT: &str = r#"identifier "io.github.anhcao142.gori" and certificate leaf = H"513C9E1A6DFAE26A6740BBE98CDF8E906F353CE9""#;
 const UPDATED_ARGUMENT: &str = "--updated";
-const START_LIMIT: Duration = Duration::from_secs(10);
+const START_LIMIT: Duration = Duration::from_secs(20);
 const START_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
 const RENAME_SWAP: c_uint = 2;
@@ -175,13 +175,16 @@ fn has_new_app<App: PartialEq>(
 
 fn wait_until(limit: Duration, mut condition: impl FnMut() -> bool) -> bool {
     let start = Instant::now();
-    while start.elapsed() < limit {
+    loop {
+        let is_last_check = start.elapsed() >= limit;
         if condition() {
             return true;
         }
+        if is_last_check {
+            return false;
+        }
         thread::sleep(START_CHECK_INTERVAL);
     }
-    false
 }
 
 fn find_update() -> Result<Option<Update>, String> {
@@ -416,6 +419,21 @@ mod tests {
         assert_eq!(check_count, 3);
 
         assert!(!wait_until(Duration::ZERO, || false));
+    }
+
+    #[test]
+    fn a_launch_around_the_last_check_before_the_limit_counts() {
+        let limit = START_CHECK_INTERVAL * 3 / 2;
+        for launch_time in [
+            START_CHECK_INTERVAL * 9 / 10,
+            START_CHECK_INTERVAL * 11 / 10,
+        ] {
+            let start = Instant::now();
+            assert!(
+                wait_until(limit, || start.elapsed() >= launch_time),
+                "{launch_time:?}"
+            );
+        }
     }
 
     #[test]

@@ -421,7 +421,8 @@ impl Controller {
             let is_vietnamese = self.input_method().borrow().is_vietnamese();
             let now = Instant::now();
             let status_icon = ivars.status_icon.borrow();
-            let icon = status_icon.icon(self.has_warning(), is_vietnamese, now);
+            let has_warning = status_icon.has_warning(self.is_tap_on(), is_permitted);
+            let icon = status_icon.icon(has_warning, is_vietnamese, now);
             let time_to_next_frame = status_icon.time_to_next_frame(icon, now);
             drop(status_icon);
 
@@ -435,13 +436,6 @@ impl Controller {
                 old_timer.invalidate();
             }
         });
-    }
-
-    fn has_warning(&self) -> bool {
-        if self.ivars().is_tap_retired.get() {
-            return !is_permitted();
-        }
-        !self.is_tap_on()
     }
 
     fn draw(&self, icon: Icon) {
