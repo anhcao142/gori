@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::update::Stage;
 
+/// The number of frames in one full turn of the loading animation.
 pub const LOADING_FRAME_COUNT: usize = 8;
 
 const SWITCH_TIME: Duration = Duration::from_millis(200);
@@ -9,6 +10,7 @@ const SWITCH_FRAME_TIME: Duration = Duration::from_millis(16);
 const LOADING_FRAME_TIME: Duration = Duration::from_millis(100);
 const UPDATED_TIME: Duration = Duration::from_secs(2);
 
+/// What the menu bar should show at a given moment, including a single animation frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Icon {
     Title(&'static str),
@@ -17,6 +19,8 @@ pub enum Icon {
     Updated,
 }
 
+/// Keeps track of mode switches and update progress to decide what the menu bar shows
+/// and when it should change again.
 pub struct StatusIcon {
     switch_ends_at: Instant,
     updated_ends_at: Instant,
@@ -25,6 +29,8 @@ pub struct StatusIcon {
 }
 
 impl StatusIcon {
+    /// Sets up the menu bar icon for this launch. A restart after an update starts with
+    /// a brief check mark.
     pub fn new(is_updated: bool, now: Instant) -> Self {
         let updated_time = if is_updated {
             UPDATED_TIME
@@ -39,18 +45,23 @@ impl StatusIcon {
         }
     }
 
+    /// Starts the change between mode letters. A second switch reverses the motion
+    /// from the letters' current positions.
     pub fn mode_switched(&mut self, now: Instant) {
-        // A switch in the middle of another one turns back from where the letters are.
         let time_left = self.switch_ends_at.saturating_duration_since(now);
         self.switch_ends_at = now + SWITCH_TIME - time_left;
     }
 
+    /// Updates the icon for a change in update progress. A new check ends any check mark
+    /// left from the previous update.
     pub fn stage_changed(&mut self, stage: Stage, now: Instant) {
         self.stage = stage;
         self.stage_started_at = now;
         self.updated_ends_at = now;
     }
 
+    /// Returns whether the menu bar should show a warning. During a restart, the old tap
+    /// is off on purpose, so only missing permission causes a warning.
     pub fn has_warning(&self, is_tap_on: bool, is_permitted: impl FnOnce() -> bool) -> bool {
         if self.stage == Stage::Restarting {
             return !is_permitted();
@@ -58,6 +69,8 @@ impl StatusIcon {
         !is_tap_on
     }
 
+    /// Returns the icon to show now. A warning takes priority over every animation,
+    /// and the letter always follows the current typing mode.
     pub fn icon(&self, has_warning: bool, is_vietnamese: bool, now: Instant) -> Icon {
         if has_warning {
             return Icon::Title("!");
@@ -87,6 +100,8 @@ impl StatusIcon {
         Icon::Title(if is_vietnamese { "V" } else { "E" })
     }
 
+    /// Returns how long to wait before drawing the next frame.
+    /// `None` means the icon stays still until something changes.
     pub fn time_to_next_frame(&self, icon: Icon, now: Instant) -> Option<Duration> {
         match icon {
             Icon::Title(_) => None,

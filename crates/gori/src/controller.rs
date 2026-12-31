@@ -61,8 +61,8 @@ pub struct Ivars {
 }
 
 define_class!(
-    /// Coordinates the menu bar UI, Accessibility permission checks, focus tracking, OpenKey
-    /// conflict warnings, and the keyboard event tap on the main thread.
+    /// Manages the menu bar and the event tap on the main thread. It tracks focus and
+    /// Accessibility permission and warns when OpenKey is running.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "GoriController"]
@@ -150,14 +150,14 @@ struct UpdateProgress {
     controller: Retained<Controller>,
 }
 
-// The update thread only sets `reported_stage`, which has a lock, and asks for a call on the main
-// thread. `main` keeps the controller until the process ends, so it is never freed over there.
+// The update thread only writes the shared stage under a lock and requests a main thread call.
+// The main thread keeps the controller alive, so the update thread cannot free it.
 unsafe impl Send for UpdateProgress {}
 
 impl UpdateProgress {
     fn show(&self, stage: Stage) {
         *self.controller.ivars().reported_stage.lock().unwrap() = stage;
-        // The new app starts its own tap, and two taps would edit each key twice.
+        // The old tap must stop before the new app starts, or both could edit the same keystrokes.
         let must_wait = stage == Stage::Restarting;
         unsafe {
             self.controller
@@ -177,6 +177,7 @@ impl Drop for UpdateProgress {
 }
 
 impl Controller {
+    /// Creates Gori's menu bar controller. Keep it alive for as long as the app runs.
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let status_bar = NSStatusBar::systemStatusBar();
         let is_updated = update::has_updated_argument(env::args_os());
@@ -214,6 +215,8 @@ impl Controller {
         &self.ivars().input_method
     }
 
+    /// Switches between Vietnamese and English and clears the current word.
+    /// The menu bar letter changes to match the new mode.
     pub fn toggle_mode(&self) {
         self.input_method().borrow_mut().toggle_mode();
         self.ivars()
@@ -231,12 +234,11 @@ impl Controller {
         self.ivars().has_focus_changed.take()
     }
 
-    /// Handles macOS disabling the event tap, discarding in-progress input and re-enabling the
-    /// tap if Accessibility permission is still granted.
+    /// Clears unfinished input when macOS disables the event tap.
+    /// If Gori still has permission, it tries to turn the tap back on.
     pub fn tap_disabled(&self) {
         self.input_method().borrow_mut().forget_input();
-        // When permission is gone, leave the tap disabled instead of tearing it down inside its
-        // own callback so the next permission check can remove it.
+        // Let the tap finish its own callback before the next permission check removes it.
         if is_permitted() {
             self.enable_tap();
         }
@@ -253,6 +255,7 @@ impl Controller {
     fn attach_menu(&self) {
         let mtm = self.mtm();
         let ivars = self.ivars();
+        // Quit closes this copy only so the updated app can start and take over typing.
         let quit_item = menu_item(mtm, ns_string!("Quit Gori"), sel!(terminate:));
         unsafe {
             ivars.update_item.setTarget(Some(self));
@@ -290,7 +293,7 @@ impl Controller {
         if self.ivars().is_tap_retired.get() {
             return;
         }
-        // AppKit drains its own pool only when the app gets an event, which is rare here.
+        // Gori can go a long time between events, so AppKit may keep temporary objects that long.
         autoreleasepool(|_| {
             self.follow_permission(is_permitted());
             self.follow_openkey();
@@ -415,7 +418,7 @@ impl Controller {
     }
 
     fn show_icon(&self) {
-        // AppKit drains its own pool only when the app gets an event, which is rare here.
+        // Several frames can be drawn before AppKit drains its pool at the end of an event cycle.
         autoreleasepool(|_| {
             let ivars = self.ivars();
             let is_vietnamese = self.input_method().borrow().is_vietnamese();
@@ -426,7 +429,7 @@ impl Controller {
             let time_to_next_frame = status_icon.time_to_next_frame(icon, now);
             drop(status_icon);
 
-            // AppKit redraws the menu bar item on every set, also when the icon is the same.
+            // Setting the same icon again can still make AppKit redraw the menu bar item.
             if ivars.shown_icon.replace(Some(icon)) != Some(icon) {
                 self.draw(icon);
             }

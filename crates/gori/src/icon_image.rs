@@ -26,7 +26,7 @@ const SIZE: NSSize = NSSize {
 };
 const CENTER: NSPoint = NSPoint { x: 8.0, y: 11.0 };
 const PIXELS_PER_POINT: f64 = 2.0;
-// `NSStatusBarButton` puts its title this much higher than an image of the same text.
+// The status bar button draws its title higher than the same letter drawn as an image.
 const TITLE_RISE: f64 = 1.0;
 const SWITCH_DISTANCE: f64 = 14.0;
 const SPOKE_START: f64 = 3.2;
@@ -52,6 +52,8 @@ pub fn status_text(title: &NSString) -> Retained<NSAttributedString> {
     unsafe { NSAttributedString::new_with_attributes(title, &attributes) }
 }
 
+/// Draws one frame of the switch between V and E. An English share of zero shows V,
+/// and a share of one shows E.
 pub fn switching(english_share: f64) -> Option<Retained<NSImage>> {
     let share = english_share * english_share * (3.0 - 2.0 * english_share);
     template_image(|| {
@@ -60,6 +62,7 @@ pub fn switching(english_share: f64) -> Option<Retained<NSImage>> {
     })
 }
 
+/// Draws one frame of the loading animation. The frame number sets which spoke is brightest.
 pub fn loading(frame: usize) -> Option<Retained<NSImage>> {
     template_image(|| {
         for spoke in 0..LOADING_FRAME_COUNT {
@@ -75,6 +78,7 @@ pub fn loading(frame: usize) -> Option<Retained<NSImage>> {
     })
 }
 
+/// Draws the check mark that shows Gori has restarted after an update.
 pub fn check_mark() -> Option<Retained<NSImage>> {
     template_image(|| draw_line(&CHECK_MARK, 1.0))
 }
@@ -111,7 +115,8 @@ fn black(alpha: f64) -> Retained<NSColor> {
     NSColor::colorWithWhite_alpha(0.0, alpha)
 }
 
-/// macOS colors a template image like the text in the menu bar.
+/// Creates an image that macOS colors to match the menu bar.
+/// Returns `None` if the image cannot be drawn.
 fn template_image(draw: impl FnOnce()) -> Option<Retained<NSImage>> {
     let bitmap = unsafe {
         NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(

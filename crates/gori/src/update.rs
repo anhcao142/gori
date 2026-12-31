@@ -20,6 +20,7 @@ const MAX_DOWNLOAD_SECONDS: &str = "60";
 const MAX_DOWNLOAD_BYTES: &str = "52428800";
 const SIGNATURE_REQUIREMENT: &str = r#"identifier "io.github.anhcao142.gori" and certificate leaf = H"513C9E1A6DFAE26A6740BBE98CDF8E906F353CE9""#;
 const UPDATED_ARGUMENT: &str = "--updated";
+// A late launch after a manual retry can leave two copies running. Quit one to stop double edits.
 const START_LIMIT: Duration = Duration::from_secs(20);
 const START_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -30,6 +31,7 @@ extern "C" {
     fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
 }
 
+/// The current stage of an update, used to show progress in the menu and its icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     Idle,
@@ -40,6 +42,7 @@ pub enum Stage {
 }
 
 impl Stage {
+    /// Returns the text for the update menu item at this stage.
     pub fn menu_title(self) -> &'static str {
         match self {
             Self::Idle => "Check for Updates…",
@@ -82,8 +85,9 @@ impl Drop for TemporaryDirectory {
     }
 }
 
-/// Checks for a newer release, installs it if the user agrees, and restarts Gori. Runs the
-/// download and system alerts synchronously on the calling thread.
+/// Checks for an update and asks before installing it. Run this on the update thread
+/// because the download and alerts block. When the restart begins, `show_stage` must
+/// stop the old tap before returning. This process exits even if the new app fails to start.
 pub fn run_with_alerts(show_stage: &dyn Fn(Stage)) {
     if let Err(reason) = check_and_install(show_stage) {
         log::write(&format!("update failed: {reason}"));
@@ -92,6 +96,7 @@ pub fn run_with_alerts(show_stage: &dyn Fn(Stage)) {
     }
 }
 
+/// Returns whether Gori was launched with the argument used for an update restart.
 pub fn has_updated_argument(mut arguments: impl Iterator<Item = OsString>) -> bool {
     arguments.any(|argument| argument == UPDATED_ARGUMENT)
 }
