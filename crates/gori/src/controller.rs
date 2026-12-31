@@ -446,12 +446,14 @@ impl Controller {
             return;
         };
         let image = match icon {
-            Icon::Title(title) => {
-                button.setAttributedTitle(&status_text(&NSString::from_str(title)));
+            Icon::Warning => {
+                button.setAttributedTitle(&status_text(ns_string!("!")));
                 None
             }
-            Icon::Switching { english_share } => icon_image::switching(english_share),
-            Icon::Loading { frame } => icon_image::loading(frame),
+            Icon::Letter {
+                english_share,
+                bar_position,
+            } => icon_image::letter(english_share, bar_position),
             Icon::Updated => icon_image::check_mark(),
         };
         let position = if image.is_some() {
