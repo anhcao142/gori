@@ -5,7 +5,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
 
+use objc2_app_kit::NSRunningApplication;
 use objc2_foundation::NSBundle;
 
 use crate::{alert, log};
@@ -16,8 +19,9 @@ const RELEASE_URL: &str = "https://github.com/anhcao142/gori/releases/latest/dow
 const MAX_DOWNLOAD_SECONDS: &str = "60";
 const MAX_DOWNLOAD_BYTES: &str = "52428800";
 const SIGNATURE_REQUIREMENT: &str = r#"identifier "io.github.anhcao142.gori" and certificate leaf = H"513C9E1A6DFAE26A6740BBE98CDF8E906F353CE9""#;
-const REOPEN_SCRIPT: &str = r#"while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open "$2" --args "$3""#;
 const UPDATED_ARGUMENT: &str = "--updated";
+const START_LIMIT: Duration = Duration::from_secs(10);
+const START_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
 const RENAME_SWAP: c_uint = 2;
 
@@ -32,6 +36,7 @@ pub enum Stage {
     Checking,
     DialogOpen,
     Installing,
+    Restarting,
 }
 
 impl Stage {
@@ -41,6 +46,7 @@ impl Stage {
             Self::Checking => "Checking for Updates…",
             Self::DialogOpen => "Update Dialog Is Open",
             Self::Installing => "Installing Update…",
+            Self::Restarting => "Restarting Gori…",
         }
     }
 }
@@ -118,34 +124,64 @@ fn check_and_install(show_stage: &dyn Fn(Stage)) -> Result<(), String> {
     install_app(&update.directory.app(), &bundle)?;
     log::write(&format!("update installed: {}", update.version));
     drop(update);
-    restart(&bundle, show_stage);
-    Ok(())
+    restart(&bundle, show_stage)
 }
 
-fn restart(bundle: &Path, show_stage: &dyn Fn(Stage)) {
-    if let Err(error) = reopen_after_exit(bundle) {
-        log::write(&format!("restart failed: {error}"));
-        show_stage(Stage::DialogOpen);
+fn restart(bundle: &Path, show_stage: &dyn Fn(Stage)) -> ! {
+    show_stage(Stage::Restarting);
+    if let Err(reason) = start_new_app(bundle, START_LIMIT) {
+        log::write(&format!("restart failed: {reason}"));
         alert::show(
             "Could not restart Gori",
-            "The update is installed. Please quit Gori and open it again.",
+            "The update is installed. Please open Gori again.",
         );
-        return;
     }
     // This runs outside the main thread, where `exit` could clean up what AppKit still uses.
     unsafe { _exit(0) };
 }
 
-fn reopen_after_exit(bundle: &Path) -> io::Result<()> {
+fn start_new_app(bundle: &Path, limit: Duration) -> Result<(), String> {
+    let bundle_id = NSBundle::mainBundle()
+        .bundleIdentifier()
+        .ok_or("this app has no bundle identifier")?;
+    let running_apps =
+        || NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle_id).to_vec();
+    let old_apps = running_apps();
     // When an app exits, launchd can also end the processes left in its process group.
-    Command::new("/bin/sh")
-        .args(["-c", REOPEN_SCRIPT, "sh"])
-        .arg(std::process::id().to_string())
+    Command::new("/usr/bin/open")
+        .arg("-n")
         .arg(bundle)
-        .arg(UPDATED_ARGUMENT)
+        .args(["--args", UPDATED_ARGUMENT])
         .process_group(0)
-        .spawn()?;
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let has_started = wait_until(limit, || {
+        has_new_app(&old_apps, &running_apps(), |app| app.isFinishedLaunching())
+    });
+    if !has_started {
+        return Err("the new version did not start in time".to_string());
+    }
     Ok(())
+}
+
+fn has_new_app<App: PartialEq>(
+    old_apps: &[App],
+    apps: &[App],
+    is_ready: impl Fn(&App) -> bool,
+) -> bool {
+    apps.iter()
+        .any(|app| !old_apps.contains(app) && is_ready(app))
+}
+
+fn wait_until(limit: Duration, mut condition: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < limit {
+        if condition() {
+            return true;
+        }
+        thread::sleep(START_CHECK_INTERVAL);
+    }
+    false
 }
 
 fn find_update() -> Result<Option<Update>, String> {
@@ -352,6 +388,34 @@ mod tests {
             let result = has_updated_argument(arguments.iter().map(OsString::from));
             assert_eq!(result, expected, "{arguments:?}");
         }
+    }
+
+    #[test]
+    fn only_a_new_app_that_finished_launching_ends_the_wait() {
+        let old_apps = [1, 2];
+        for (apps, ready_apps, expected) in [
+            (vec![], vec![], false),
+            (vec![1, 2], vec![1, 2], false),
+            (vec![1, 2, 3], vec![1, 2], false),
+            (vec![1, 2, 3], vec![1, 2, 3], true),
+            (vec![3], vec![3], true),
+        ] {
+            let result = has_new_app(&old_apps, &apps, |app| ready_apps.contains(app));
+            assert_eq!(result, expected, "{apps:?}, ready {ready_apps:?}");
+        }
+    }
+
+    #[test]
+    fn the_wait_ends_when_the_condition_holds_or_the_time_is_up() {
+        let mut check_count = 0;
+        let is_third_check = || {
+            check_count += 1;
+            check_count == 3
+        };
+        assert!(wait_until(Duration::from_secs(60), is_third_check));
+        assert_eq!(check_count, 3);
+
+        assert!(!wait_until(Duration::ZERO, || false));
     }
 
     #[test]

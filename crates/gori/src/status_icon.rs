@@ -51,11 +51,14 @@ impl StatusIcon {
         self.updated_ends_at = now;
     }
 
-    pub fn icon(&self, is_tap_on: bool, is_vietnamese: bool, now: Instant) -> Icon {
-        if !is_tap_on {
+    pub fn icon(&self, has_warning: bool, is_vietnamese: bool, now: Instant) -> Icon {
+        if has_warning {
             return Icon::Title("!");
         }
-        if matches!(self.stage, Stage::Checking | Stage::Installing) {
+        if matches!(
+            self.stage,
+            Stage::Checking | Stage::Installing | Stage::Restarting
+        ) {
             let elapsed = now.saturating_duration_since(self.stage_started_at);
             let frame_count = elapsed.as_millis() / LOADING_FRAME_TIME.as_millis();
             return Icon::Loading {
@@ -95,7 +98,7 @@ mod tests {
     const QUARTER_SWITCH: Duration = Duration::from_millis(50);
 
     fn assert_still(status_icon: &StatusIcon, is_vietnamese: bool, now: Instant, title: &str) {
-        let icon = status_icon.icon(true, is_vietnamese, now);
+        let icon = status_icon.icon(false, is_vietnamese, now);
         assert!(
             matches!(icon, Icon::Title(text) if text == title),
             "{icon:?}"
@@ -104,7 +107,7 @@ mod tests {
     }
 
     fn english_share(status_icon: &StatusIcon, is_vietnamese: bool, now: Instant) -> f64 {
-        match status_icon.icon(true, is_vietnamese, now) {
+        match status_icon.icon(false, is_vietnamese, now) {
             Icon::Switching { english_share } => english_share,
             icon => panic!("{icon:?} is not a switch"),
         }
@@ -127,6 +130,7 @@ mod tests {
             Stage::Checking,
             Stage::DialogOpen,
             Stage::Installing,
+            Stage::Restarting,
         ] {
             for is_vietnamese in [true, false] {
                 let mut status_icon = StatusIcon::new(true, start);
@@ -134,7 +138,7 @@ mod tests {
                 status_icon.mode_switched(start);
                 let now = start + HALF_SWITCH;
 
-                let icon = status_icon.icon(false, is_vietnamese, now);
+                let icon = status_icon.icon(true, is_vietnamese, now);
 
                 assert_eq!(icon, Icon::Title("!"), "{stage:?}");
                 assert_eq!(status_icon.time_to_next_frame(icon, now), None);
@@ -157,7 +161,7 @@ mod tests {
                 .zip(shares)
             {
                 assert_eq!(english_share(&status_icon, is_vietnamese, now), share);
-                let icon = status_icon.icon(true, is_vietnamese, now);
+                let icon = status_icon.icon(false, is_vietnamese, now);
                 assert_eq!(
                     status_icon.time_to_next_frame(icon, now),
                     Some(SWITCH_FRAME_TIME)
@@ -182,15 +186,15 @@ mod tests {
     }
 
     #[test]
-    fn loading_runs_while_gori_checks_and_installs() {
+    fn loading_runs_while_gori_checks_installs_and_restarts() {
         let start = Instant::now();
-        for stage in [Stage::Checking, Stage::Installing] {
+        for stage in [Stage::Checking, Stage::Installing, Stage::Restarting] {
             let mut status_icon = StatusIcon::new(false, start);
             status_icon.stage_changed(stage, start);
 
             for (milliseconds, frame) in [(0, 0), (99, 0), (100, 1), (750, 7), (800, 0)] {
                 let now = start + Duration::from_millis(milliseconds);
-                let icon = status_icon.icon(true, true, now);
+                let icon = status_icon.icon(false, true, now);
                 assert_eq!(icon, Icon::Loading { frame }, "{milliseconds} ms");
                 assert_eq!(
                     status_icon.time_to_next_frame(icon, now),
@@ -231,7 +235,7 @@ mod tests {
         let status_icon = StatusIcon::new(true, start);
         let now = start + Duration::from_millis(500);
 
-        let icon = status_icon.icon(true, true, now);
+        let icon = status_icon.icon(false, true, now);
 
         assert_eq!(icon, Icon::Updated);
         let time_left = status_icon.time_to_next_frame(icon, now).unwrap();
@@ -245,7 +249,7 @@ mod tests {
         let mut status_icon = StatusIcon::new(true, start);
         status_icon.stage_changed(Stage::Checking, start);
 
-        let icon = status_icon.icon(true, true, start);
+        let icon = status_icon.icon(false, true, start);
 
         assert_eq!(icon, Icon::Loading { frame: 0 });
         for stage in [Stage::DialogOpen, Stage::Idle] {

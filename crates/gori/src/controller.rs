@@ -42,6 +42,7 @@ extern "C" {
 pub struct Ivars {
     input_method: RefCell<InputMethod>,
     tap: RefCell<Option<Tap>>,
+    is_tap_retired: Cell<bool>,
     has_focus_changed: Cell<bool>,
     was_openkey_running: Cell<bool>,
     was_secure_input_on: Cell<bool>,
@@ -156,12 +157,14 @@ unsafe impl Send for UpdateProgress {}
 impl UpdateProgress {
     fn show(&self, stage: Stage) {
         *self.controller.ivars().reported_stage.lock().unwrap() = stage;
+        // The new app starts its own tap, and two taps would edit each key twice.
+        let must_wait = stage == Stage::Restarting;
         unsafe {
             self.controller
                 .performSelectorOnMainThread_withObject_waitUntilDone(
                     sel!(showReportedStage),
                     None,
-                    false,
+                    must_wait,
                 );
         }
     }
@@ -180,6 +183,7 @@ impl Controller {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             input_method: RefCell::new(InputMethod::new()),
             tap: RefCell::new(None),
+            is_tap_retired: Cell::new(false),
             has_focus_changed: Cell::new(false),
             was_openkey_running: Cell::new(false),
             was_secure_input_on: Cell::new(false),
@@ -283,6 +287,9 @@ impl Controller {
     }
 
     fn follow_system(&self) {
+        if self.ivars().is_tap_retired.get() {
+            return;
+        }
         // AppKit drains its own pool only when the app gets an event, which is rare here.
         autoreleasepool(|_| {
             self.follow_permission(is_permitted());
@@ -393,6 +400,10 @@ impl Controller {
 
     fn update_stage_changed(&self, stage: Stage) {
         let ivars = self.ivars();
+        if stage == Stage::Restarting {
+            ivars.is_tap_retired.set(true);
+            self.stop_tap();
+        }
         ivars
             .status_icon
             .borrow_mut()
@@ -410,7 +421,7 @@ impl Controller {
             let is_vietnamese = self.input_method().borrow().is_vietnamese();
             let now = Instant::now();
             let status_icon = ivars.status_icon.borrow();
-            let icon = status_icon.icon(self.is_tap_on(), is_vietnamese, now);
+            let icon = status_icon.icon(self.has_warning(), is_vietnamese, now);
             let time_to_next_frame = status_icon.time_to_next_frame(icon, now);
             drop(status_icon);
 
@@ -424,6 +435,13 @@ impl Controller {
                 old_timer.invalidate();
             }
         });
+    }
+
+    fn has_warning(&self) -> bool {
+        if self.ivars().is_tap_retired.get() {
+            return !is_permitted();
+        }
+        !self.is_tap_on()
     }
 
     fn draw(&self, icon: Icon) {

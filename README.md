@@ -50,9 +50,9 @@ type.
 
 Choose **Check for Updates…** in the menu. Gori downloads the latest release from GitHub, checks that it
 is signed with the Gori certificate, and asks before it replaces itself and restarts. The menu bar icon
-spins while Gori checks and installs, and shows a check mark for two seconds after the restart. Gori never
-goes online unless you choose this item. The log above also gets a line for each check, each update and the
-reason when one fails.
+spins while Gori checks, installs and restarts, then shows a check mark for two seconds. Vietnamese
+typing is off during the restart, which can take a few seconds. Gori never goes online unless you choose
+this item. The log above also gets a line for each check, each update and the reason when one fails.
 
 Releases are built for Apple silicon. They are signed with the same certificate, so macOS keeps the
 Accessibility permission after an update. An app that you built without the certificate may lose it
