@@ -20,6 +20,17 @@ pub enum Icon {
     Updated,
 }
 
+impl Icon {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Warning => "!",
+            Self::Letter { english_share, .. } if english_share < 0.5 => "V",
+            Self::Letter { .. } => "E",
+            Self::Updated => "✓",
+        }
+    }
+}
+
 /// Keeps track of mode switches and update progress to decide what the menu bar shows
 /// and when it should change again.
 pub struct StatusIcon {
@@ -148,6 +159,24 @@ mod tests {
 
     fn assert_close(value: f64, expected: f64) {
         assert!((value - expected).abs() < 1e-6, "{value} is not {expected}");
+    }
+
+    #[test]
+    fn the_text_of_an_icon_matches_what_it_shows() {
+        let letter = |english_share| Icon::Letter {
+            english_share,
+            bar_position: Some(0.5),
+        };
+        for (icon, text) in [
+            (Icon::Warning, "!"),
+            (Icon::Updated, "✓"),
+            (letter(0.0), "V"),
+            (letter(0.4), "V"),
+            (letter(0.6), "E"),
+            (letter(1.0), "E"),
+        ] {
+            assert_eq!(icon.text(), text, "{icon:?}");
+        }
     }
 
     #[test]

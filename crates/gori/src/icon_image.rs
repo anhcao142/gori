@@ -7,9 +7,7 @@ use objc2_app_kit::{
     NSBaselineOffsetAttributeName, NSBezierPath, NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace,
     NSFont, NSFontAttributeName, NSFontWeightMedium, NSGraphicsContext, NSImage, NSLineCapStyle,
 };
-use objc2_foundation::{
-    ns_string, NSAttributedString, NSDictionary, NSNumber, NSPoint, NSSize, NSString,
-};
+use objc2_foundation::{NSAttributedString, NSDictionary, NSNumber, NSPoint, NSSize, NSString};
 
 const FONT_SIZE: f64 = 17.0;
 const BASELINE_OFFSET: f64 = -1.5;
@@ -70,20 +68,13 @@ pub fn status_text(title: &NSString) -> Retained<NSAttributedString> {
 /// Draws the mode letter, with a sliding bar below it when there is a bar position.
 /// An English share of zero shows V, and a share of one shows E.
 pub fn letter(english_share: f64, bar_position: Option<f64>) -> Option<Retained<NSImage>> {
-    let image = template_image(|| {
+    template_image(|| {
         draw_strokes(&letter_strokes(english_share), LETTER_WIDTH, 1.0);
         if let Some(position) = bar_position {
             draw_strokes(&[TRACK], BAR_WIDTH, TRACK_ALPHA);
             draw_strokes(&[bar_stroke(position)], BAR_WIDTH, 1.0);
         }
-    })?;
-    let name = if english_share < 0.5 {
-        ns_string!("V")
-    } else {
-        ns_string!("E")
-    };
-    image.setAccessibilityDescription(Some(name));
-    Some(image)
+    })
 }
 
 /// Draws the check mark that shows Gori has restarted after an update.
